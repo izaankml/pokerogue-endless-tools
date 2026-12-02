@@ -13,6 +13,18 @@ const { values: commandLineOptions } = parseArgs({
     save: { type: "string" },
     /** PokeRogue checkout whose test harness runs the search. */
     game: { type: "string", default: defaultGameRoot },
+    /** The enemy to catch, by species name or by 1 (left) or 2 (right); defaults to the only shiny enemy. */
+    catch: { type: "string", default: "" },
+    /** Search a save from another game version than the checkout's, whose battles may roll differently. */
+    "allow-version-mismatch": { type: "boolean", default: false },
+    /**
+     * Fields to also start from by switching at the prompts before turn 1, which the Switch battle style asks: `auto`
+     * for the most promising few by a quick look at turn 1, `all` for every field the prompts can give, `none`, or
+     * pairs such as `gourgeist+kyogre`, separated by commas.
+     */
+    "pre-switch": { type: "string", default: "auto" },
+    /** How many fields `--pre-switch auto` keeps. */
+    "pre-switch-keep": { type: "string", default: "3" },
     /** A line found earlier, to replay twice and finish with a Master Ball in place of searching. */
     replay: { type: "string" },
     /** Random lines to play through snapshots and compare with a replay from the save, in place of searching. */
@@ -65,6 +77,8 @@ try {
         stdio: "inherit",
         env: {
           ...process.env,
+          // The harness keeps a little memory for every turn played, more than the default heap allows a long search.
+          NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --max-old-space-size=12288`.trim(),
           SAVE_PATH: savePath,
           LOG_PATH: logPath,
           LINE_PATH: linePath,
@@ -74,6 +88,10 @@ try {
           BEAM_WIDTH: commandLineOptions.beam,
           MAX_DEPTH: commandLineOptions.depth,
           SEED_SHIFT: commandLineOptions["seed-shift"],
+          CATCH: commandLineOptions.catch,
+          ALLOW_VERSION_MISMATCH: commandLineOptions["allow-version-mismatch"] ? "1" : "0",
+          PRE_SWITCH: commandLineOptions["pre-switch"],
+          PRE_SWITCH_KEEP: commandLineOptions["pre-switch-keep"],
         },
       },
     );

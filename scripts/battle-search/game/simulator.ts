@@ -1,8 +1,11 @@
 import { saveKey } from "#app/constants";
 import type { Phase } from "#app/phase";
+import { BattleStyle } from "#enums/battle-style";
+import { BattleType } from "#enums/battle-type";
 import { BattlerIndex } from "#enums/battler-index";
 import { BerryType } from "#enums/berry-type";
 import { BattlerTagType } from "#enums/battler-tag-type";
+import { Button } from "#enums/buttons";
 import { MoveId } from "#enums/move-id";
 import { PokeballType } from "#enums/pokeball";
 import { SpeciesId } from "#enums/species-id";
@@ -13,12 +16,13 @@ import { BerryModifier } from "#modifiers/modifier";
 import type { TitlePhase } from "#phases/title-phase";
 import type { GameManager } from "#test/framework/game-manager";
 import type { SessionSaveData } from "#types/save-data";
+import type { PartyUiHandler } from "#ui/party-ui-handler";
 import { AES, enc } from "crypto-js";
 import fs from "node:fs";
 import { vi } from "vitest";
 import { type BattleSnapshot, captureBattle } from "./battle-snapshot.ts";
-import { CATCH_SLOT, REPLACEMENT_ORDER } from "./encounter.ts";
-import type { BattleState, PlayerAction, PokemonState, TurnCommands, TurnPlan } from "./types.ts";
+import { moveOptions } from "./move-options.ts";
+import type { BattleState, PlayerAction, PokemonState, PreSwitches, TurnCommands, TurnPlan } from "./types.ts";
 
 const PHASE_TIMEOUT = 60_000;
 
@@ -26,6 +30,16 @@ const PHASE_TIMEOUT = 60_000;
 interface Interceptor {
   state: "running" | "interrupted" | "idling";
   run(phase: Phase): Promise<void>;
+}
+
+export interface SimulatorOptions {
+  savePath: string;
+  /** A nonzero value appends to the session seed, to try a line against other rolls. */
+  seedShift: number;
+  /** The Pokemon to catch, by species or by `1` or `2`; empty picks the only shiny enemy. */
+  catchRequest: string;
+  /** Load a save from another game version than the checkout's in place of stopping. */
+  allowVersionMismatch: boolean;
 }
 
 /** How a turn ended. */
@@ -42,7 +56,8 @@ export interface TurnOutcome {
 
 export function describeState(state: PokemonState): string {
   const shields = state.shields ? ` shields=${state.shields}` : "";
-  return `${state.name} ${state.hp}/${state.maxHp}${shields} ${state.status} [${state.tags.join("/")}]`;
+  const tags = state.abilitySuppressed ? [...state.tags, "ABILITY_SUPPRESSED"] : state.tags;
+  return `${state.name} ${state.hp}/${state.maxHp}${shields} ${state.status} [${tags.join("/")}]`;
 }
 
 function formatAction(action: PlayerAction): string {
@@ -50,7 +65,13 @@ function formatAction(action: PlayerAction): string {
     return `switch to ${SpeciesId[action.species]}`;
   }
   const target = action.target === undefined ? "" : ` -> ${BattlerIndex[action.target]}`;
-  return `${MoveId[action.move]}${target}`;
+  return `${action.tera ? "TERA + " : ""}${MoveId[action.move]}${target}`;
+}
+
+export function formatPreSwitches([left, right]: PreSwitches): string {
+  const describeSlot = (side: string, species: SpeciesId | null) =>
+    species === null ? `${side} keeps` : `${side} switches to ${SpeciesId[species]}`;
+  return `before turn 1: ${describeSlot("left", left)}, ${describeSlot("right", right)}`;
 }
 
 export function formatTurn(plan: TurnPlan): string {
@@ -58,7 +79,8 @@ export function formatTurn(plan: TurnPlan): string {
     .map(([species, action]) => `${SpeciesId[Number(species)]}: ${formatAction(action!)}`)
     .join("; ");
   const replacements = plan.replacements.map(species => SpeciesId[species]).join(", ");
-  return replacements ? `${commands}; then send in ${replacements}` : commands;
+  const turn = replacements ? `${commands}; then send in ${replacements}` : commands;
+  return plan.preSwitches ? `${formatPreSwitches(plan.preSwitches)}; ${turn}` : turn;
 }
 
 /** Read a line written by the search; a line without replacements uses the default order. */
@@ -71,7 +93,8 @@ export function readLine(path: string): TurnPlan[] {
   );
 }
 
-function snapshotPokemon(pokemon: Pokemon): PokemonState {
+/** A Pokemon's state; with the catch target given, a Pokemon of yours on the field also lists its move options. */
+function snapshotPokemon(pokemon: Pokemon, catchTarget?: Pokemon): PokemonState {
   return {
     species: pokemon.species.speciesId,
     name: pokemon.name,
@@ -82,8 +105,10 @@ function snapshotPokemon(pokemon: Pokemon): PokemonState {
     shields: pokemon.isBoss() ? (pokemon as EnemyPokemon).bossSegmentIndex : 0,
     status: pokemon.status ? StatusEffect[pokemon.status.effect] : "-",
     tags: pokemon.summonData.tags.map(tag => BattlerTagType[tag.tagType]),
+    abilitySuppressed: pokemon.summonData.abilitySuppressed,
     lastMove: pokemon.getLastXMoves(1)[0]?.move,
     turnsOnField: pokemon.summonData.waveTurnCount,
+    moveOptions: catchTarget && pokemon.isPlayer() ? moveOptions(pokemon, catchTarget) : [],
     berries: Object.fromEntries(
       pokemon
         .getHeldItems()
@@ -101,11 +126,12 @@ export class Simulator {
   public caught = false;
   private loadedFromTitle = false;
   private readonly interceptor: Interceptor;
+  /** Enemy party index of the Pokemon to catch; the other enemy is the foe. */
+  private catchSlot = -1;
 
   constructor(
     private readonly game: GameManager,
-    private readonly savePath: string,
-    private readonly seedShift: number,
+    private readonly options: SimulatorOptions,
     private readonly writeLog: (line: string) => void,
   ) {
     this.interceptor = game.phaseInterceptor as unknown as Interceptor;
@@ -152,11 +178,11 @@ export class Simulator {
   }
 
   private readSession(): SessionSaveData {
-    const encryptedSave = fs.readFileSync(this.savePath, "utf8");
+    const encryptedSave = fs.readFileSync(this.options.savePath, "utf8");
     const sessionJson = AES.decrypt(encryptedSave, saveKey).toString(enc.Utf8);
     const sessionData = this.game.scene.gameData.parseSessionData(sessionJson);
-    if (this.seedShift) {
-      sessionData.seed = `${sessionData.seed}${this.seedShift}`;
+    if (this.options.seedShift) {
+      sessionData.seed = `${sessionData.seed}${this.options.seedShift}`;
     }
     return sessionData;
   }
@@ -186,20 +212,82 @@ export class Simulator {
    * Load the save. The first load goes through the title screen and stops at the boundary before turn 1, where
    * {@linkcode capture} works. Later loads go through the harness's reload and stop at turn 1's command.
    */
-  public async load(): Promise<void> {
+  public async load(preSwitches?: PreSwitches): Promise<void> {
     const sessionData = this.readSession();
-    if (!this.loadedFromTitle) {
-      vi.spyOn(this.game.scene.gameData, "getSession").mockResolvedValue(sessionData);
-      const titlePhase = this.game.scene.phaseManager.getCurrentPhase() as TitlePhase;
-      await titlePhase["loadSaveSlot"](0);
-      await this.runUntil({ turnInit: phase => phase.is("TurnInitPhase") });
-      this.loadedFromTitle = true;
+    await this.withPreSwitches(preSwitches, async () => {
+      if (!this.loadedFromTitle) {
+        this.checkVersion(sessionData);
+        vi.spyOn(this.game.scene.gameData, "getSession").mockResolvedValue(sessionData);
+        const titlePhase = this.game.scene.phaseManager.getCurrentPhase() as TitlePhase;
+        await titlePhase["loadSaveSlot"](0);
+        await this.runUntil({ turnInit: phase => phase.is("TurnInitPhase") });
+        this.loadedFromTitle = true;
+        this.catchSlot = this.resolveCatchSlot();
+        return;
+      }
+      // The reload helper clears player items only, so enemy items would otherwise stack on every reload.
+      this.game.scene["enemyModifiers"] = [];
+      this.game.reload["sessionData"] = sessionData;
+      await this.game.reload.reloadSession();
+    });
+  }
+
+  /**
+   * From the boundary before turn 1, answer the switch prompts that loading the save asks in the Switch battle style,
+   * as the live game does, and stop at the boundary again.
+   */
+  public async preSwitchFromBoundary(preSwitches: PreSwitches): Promise<void> {
+    const phaseManager = this.game.scene.phaseManager;
+    phaseManager.clearAllPhases();
+    phaseManager["currentPhase"] = phaseManager.create("CheckSwitchPhase", 0, true);
+    phaseManager.pushNew("CheckSwitchPhase", 1, true);
+    phaseManager.pushNew("TurnInitPhase");
+    await this.withPreSwitches(preSwitches, () => this.runUntil({ turnInit: phase => phase.is("TurnInitPhase") }));
+  }
+
+  /**
+   * Run a load with the switch prompts before turn 1 answered: in the Switch battle style, with the given Pokemon
+   * sent in, or in the Set style, which skips the prompts, when there are none to send in.
+   */
+  private async withPreSwitches(preSwitches: PreSwitches | undefined, run: () => Promise<unknown>): Promise<void> {
+    if (!preSwitches?.some(species => species !== null)) {
+      await run();
       return;
     }
-    // The reload helper clears player items only, so enemy items would otherwise stack on every reload.
-    this.game.scene["enemyModifiers"] = [];
-    this.game.reload["sessionData"] = sessionData;
-    await this.game.reload.reloadSession();
+    const game = this.game;
+    const promptsDone = () => game.isCurrentPhase("CommandPhase") || game.isCurrentPhase("TurnInitPhase");
+    preSwitches.forEach(species => {
+      game.onNextPrompt(
+        "CheckSwitchPhase",
+        UiMode.CONFIRM,
+        () => {
+          const confirmHandler = game.scene.ui.getHandler();
+          confirmHandler.setCursor(species === null ? 1 : 0);
+          confirmHandler.processInput(Button.ACTION);
+        },
+        promptsDone,
+      );
+      if (species !== null) {
+        game.onNextPrompt(
+          "SwitchPhase",
+          UiMode.PARTY,
+          () => {
+            const partyHandler = game.scene.ui.getHandler() as PartyUiHandler;
+            partyHandler.setCursor(game.scene.getPlayerParty().findIndex(member => member.species.speciesId === species));
+            partyHandler.processInput(Button.ACTION);
+            partyHandler.processInput(Button.ACTION);
+          },
+          promptsDone,
+        );
+      }
+    });
+    game.settings.battleStyle(BattleStyle.SWITCH);
+    try {
+      await run();
+    } finally {
+      game.settings.battleStyle(BattleStyle.SET);
+      game.promptHandler["prompts"].length = 0;
+    }
   }
 
   /** Snapshot the battle; valid only at a turn boundary, until the next load. */
@@ -219,11 +307,70 @@ export class Simulator {
     phaseManager["currentPhase"] = phaseManager.create("TurnInitPhase");
     this.interceptor.state = "idling";
     this.game.promptHandler["prompts"].length = 0;
+    // The harness's texture manager keeps every display object it creates, which would otherwise pile up.
+    const createdDisplayObjects = (this.game.scene.textures as unknown as { list?: unknown[] }).list;
+    if (createdDisplayObjects) {
+      createdDisplayObjects.length = 0;
+    }
+  }
+
+  /** The enemy party index named by the catch request, or else that of the only shiny enemy. */
+  private fail(message: string): never {
+    this.writeLog(message);
+    throw new Error(message);
+  }
+
+  /** Stop before loading a save from another game version, whose battles can roll differently in this checkout. */
+  private checkVersion(sessionData: SessionSaveData): void {
+    const checkoutVersion = this.game.scene.game.config.gameVersion;
+    if (sessionData.gameVersion === checkoutVersion || this.options.allowVersionMismatch) {
+      return;
+    }
+    this.fail(
+      `The save is from game version ${sessionData.gameVersion} and the checkout is ${checkoutVersion}; a line found `
+        + "here may play out differently in the live game. Check out the live game's version, or pass "
+        + "--allow-version-mismatch to search anyway.",
+    );
+  }
+
+  /**
+   * The enemy party index of the Pokemon to catch, named by the catch request or else the only shiny enemy, once the
+   * wave is known to be a wild double battle.
+   */
+  private resolveCatchSlot(): number {
+    const battle = this.game.scene.currentBattle;
+    const enemyParty = this.game.scene.getEnemyParty();
+    const names = enemyParty.map(pokemon => SpeciesId[pokemon.species.speciesId]);
+    const enemies = `the enemies are ${names.map((name, slot) => `${name} (${slot + 1})`).join(" and ")}`;
+    if (battle.battleType === BattleType.TRAINER) {
+      this.fail(`Wave ${battle.waveIndex} is a trainer battle, whose Pokemon cannot be caught`);
+    }
+    if (battle.battleType === BattleType.MYSTERY_ENCOUNTER) {
+      this.fail(`Wave ${battle.waveIndex} is a mystery encounter, which the search does not play`);
+    }
+    if (!battle.double || enemyParty.length !== 2) {
+      this.fail(`Wave ${battle.waveIndex} is a single battle; the search is for double battles, and a Master Ball needs no setup`);
+    }
+    const request = this.options.catchRequest.trim().toUpperCase().replace(/[\s-]+/g, "_");
+    if (request === "1" || request === "2") {
+      return Number(request) - 1;
+    }
+    if (request) {
+      const slots = names.flatMap((name, slot) => (name === request ? [slot] : []));
+      if (slots.length === 2) {
+        this.fail(`--catch ${this.options.catchRequest} names both enemies; pass --catch 1 or 2, as ${enemies}`);
+      }
+      return slots[0] ?? this.fail(`--catch ${this.options.catchRequest} names no enemy; ${enemies}`);
+    }
+    const shinySlots = enemyParty.flatMap((pokemon, slot) => (pokemon.isShiny() ? [slot] : []));
+    return shinySlots.length === 1
+      ? shinySlots[0]
+      : this.fail(`Name the Pokemon to catch with --catch, by species or by 1 or 2; ${enemies}`);
   }
 
   private getEnemies(): { foe: Pokemon; catchTarget: Pokemon } {
     const enemyParty = this.game.scene.getEnemyParty();
-    return { foe: enemyParty[1 - CATCH_SLOT], catchTarget: enemyParty[CATCH_SLOT] };
+    return { foe: enemyParty[1 - this.catchSlot], catchTarget: enemyParty[this.catchSlot] };
   }
 
   public describe(turnsPlayed: number, gameOver: boolean, messages: string[]): BattleState {
@@ -231,7 +378,7 @@ export class Simulator {
     return {
       turnsPlayed,
       gameOver,
-      player: this.game.scene.getPlayerParty().map(snapshotPokemon),
+      player: this.game.scene.getPlayerParty().map(member => snapshotPokemon(member, catchTarget)),
       field: this.game.scene
         .getPlayerField()
         .filter(pokemon => pokemon.isActive(true))
@@ -242,23 +389,22 @@ export class Simulator {
     };
   }
 
+  /** Your party with each move's PP left, and the commands the search tries for those on the field at turn 1. */
   public describeParty(): string[] {
+    const { catchTarget } = this.getEnemies();
     return this.game.scene.getPlayerParty().map(pokemon => {
-      const moves = pokemon.getMoveset().map(move => MoveId[move.moveId]);
-      return `${SpeciesId[pokemon.species.speciesId]}: ${describeState(snapshotPokemon(pokemon))} moves=${moves.join(",")}`;
+      const moves = pokemon
+        .getMoveset()
+        .map(move => `${MoveId[move.moveId]}(${move.getMovePp() - move.ppUsed}/${move.getMovePp()})`);
+      const state = snapshotPokemon(pokemon, catchTarget);
+      const options = state.moveOptions.length > 0 ? ` tries=${state.moveOptions.map(formatAction).join(",")}` : "";
+      return `${SpeciesId[pokemon.species.speciesId]}: ${describeState(state)} moves=${moves.join(",")}${options}`;
     });
   }
 
-  /** The Pokemon that can be sent in, the encounter's preferred order first. */
+  /** The Pokemon that can be sent in, in party order. */
   private getReserves(): PlayerPokemon[] {
-    const rank = (pokemon: Pokemon) => {
-      const index = REPLACEMENT_ORDER.indexOf(pokemon.species.speciesId);
-      return index === -1 ? REPLACEMENT_ORDER.length : index;
-    };
-    return this.game.scene
-      .getPlayerParty()
-      .filter(member => !member.isFainted() && !member.isOnField())
-      .sort((left, right) => rank(left) - rank(right));
+    return this.game.scene.getPlayerParty().filter(member => !member.isFainted() && !member.isOnField());
   }
 
   /**
@@ -289,6 +435,10 @@ export class Simulator {
           .getPlayerParty()
           .findIndex(member => member.species.speciesId === action.species);
         game.doSwitchPokemon(partyIndex);
+      } else if (action.tera) {
+        // The helper also clears the tera of the party member at the field index, which is a no-op here, since a
+        // tera is only tried while no Pokemon has used one.
+        game.move.selectWithTera(action.move, fieldIndex as BattlerIndex.PLAYER | BattlerIndex.PLAYER_2, action.target);
       } else {
         game.move.select(action.move, fieldIndex as BattlerIndex.PLAYER | BattlerIndex.PLAYER_2, action.target);
       }
@@ -371,7 +521,7 @@ export class Simulator {
     line: TurnPlan[],
     options: { log?: boolean; keepFields?: boolean } = {},
   ): Promise<{ state: BattleState; boundaries: BattleSnapshot[]; caught: boolean }> {
-    await this.load();
+    await this.load(line[0]?.preSwitches);
     const boundaries: BattleSnapshot[] = [];
     let outcome: TurnOutcome | undefined;
     for (let turnIndex = 0; turnIndex < line.length; turnIndex++) {

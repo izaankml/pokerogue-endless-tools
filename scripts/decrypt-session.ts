@@ -33,9 +33,14 @@ interface SessionPokemon {
 interface Session {
   waveIndex: number;
   timestamp: number;
+  gameVersion: string;
+  /** A `BattleType`: wild, trainer, clear or mystery encounter, in that order. */
+  battleType: number;
   party: SessionPokemon[];
   enemyParty: SessionPokemon[];
 }
+
+const BATTLE_TYPE_NAMES = ["wild", "trainer", "clear", "mystery encounter"];
 
 /** Names by value from a TypeScript enum source file, whose members count up from the last explicit value. */
 function readEnumNames(filePath: string): Map<number, string> {
@@ -72,7 +77,18 @@ const describePokemon = (pokemon: SessionPokemon) =>
   + (pokemon.shiny ? " shiny" : "")
   + (pokemon.boss ? " boss" : "");
 
+const checkoutVersion = (JSON.parse(fs.readFileSync(path.join(gameRoot, "package.json"), "utf8")) as { version: string })
+  .version;
+const battleKind = `${BATTLE_TYPE_NAMES[session.battleType] ?? `type ${session.battleType}`} `
+  + `${session.enemyParty.length === 2 ? "double" : "single"} battle`;
+
 console.log(`${savePath}\n  -> ${outPath}`);
-console.log(`wave ${session.waveIndex}, saved ${new Date(session.timestamp).toISOString()}`);
+console.log(`wave ${session.waveIndex}, ${battleKind}, saved ${new Date(session.timestamp).toISOString()}`);
+console.log(
+  `game version ${session.gameVersion}`
+    + (session.gameVersion === checkoutVersion
+      ? ", the same as the checkout"
+      : `, but the checkout is ${checkoutVersion}; the battle search stops on a version mismatch`),
+);
 console.log(`party: ${session.party.map(describePokemon).join(", ")}`);
 console.log(`enemies: ${session.enemyParty.map(describePokemon).join(", ")}`);

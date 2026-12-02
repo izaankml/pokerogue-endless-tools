@@ -213,6 +213,29 @@ function getDisplayFields(scene: BattleScene, pokemon: Pokemon): ReadonlySet<str
   return new Set(Object.keys(pokemon).filter(key => containerFields.has(key) || key.startsWith("_")));
 }
 
+/**
+ * The child list of every container under the given roots, with a copy of its children. The harness's containers are
+ * plain lists, so setting the children back is all that undoing an add or a remove takes. Without it, the objects a
+ * turn adds, such as damage numbers and the type icons a battle info redraws, would pile up across restores.
+ */
+function captureDisplayLists(roots: readonly unknown[]): [list: unknown[], children: unknown[]][] {
+  const captured: [unknown[], unknown[]][] = [];
+  const visited = new Set<unknown>();
+  const visit = (node: unknown) => {
+    const list = (node as { list?: unknown } | null)?.list;
+    if (!Array.isArray(list) || visited.has(node)) {
+      return;
+    }
+    visited.add(node);
+    captured.push([list, [...list]]);
+    for (const child of list) {
+      visit(child);
+    }
+  };
+  roots.forEach(visit);
+  return captured;
+}
+
 /** Record the battle at a turn boundary, when no phase is queued. */
 export function captureBattle(scene: BattleScene, keepFields = false): BattleSnapshot {
   const recorder = new StateRecorder();
@@ -226,6 +249,7 @@ export function captureBattle(scene: BattleScene, keepFields = false): BattleSna
   }
 
   const fieldChildren = [...scene.field.list];
+  const displayLists = captureDisplayLists([scene.field, scene.fieldUI]);
   const visibility = allPokemon.map(pokemon => pokemon.visible);
   const randomState = Phaser.Math.RND.state();
   const fieldMembership = allPokemon.map(pokemon => (fieldChildren.includes(pokemon) ? "in" : "out")).join(",");
@@ -240,8 +264,9 @@ export function captureBattle(scene: BattleScene, keepFields = false): BattleSna
       for (const restoreRecord of restorers) {
         restoreRecord();
       }
-      // The harness's field container is a plain list, so setting its children is all that adding or removing does.
-      scene.field.list.splice(0, scene.field.list.length, ...fieldChildren);
+      for (const [list, children] of displayLists) {
+        list.splice(0, list.length, ...children);
+      }
       allPokemon.forEach((pokemon, index) => pokemon.setVisible(visibility[index]));
       Phaser.Math.RND.state(randomState);
     },

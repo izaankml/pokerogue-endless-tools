@@ -14,6 +14,6 @@ Export the session from the game's Manage Data menu and put the `.prsv` file at 
 
 ## Tools
 
-- `pnpm decrypt-session` writes the decrypted session to `session.json` and prints the wave and both parties. `--out <path>` writes it elsewhere.
-- `pnpm battle-search` finds commands that faint one enemy of a double battle and leave the other alive to catch, such as a shiny next to a dangerous partner. See [scripts/battle-search/README.md](scripts/battle-search/README.md).
+- `pnpm decrypt-session` writes the decrypted session to `session.json` and prints the wave, the battle type, both parties and whether the save's game version matches the checkout. `--out <path>` writes it elsewhere.
+- `pnpm battle-search --catch <species>` finds commands that faint one enemy of a double battle and leave the other alive to catch, such as a shiny next to a dangerous partner. It tries the moves your team has in the save. See [scripts/battle-search/README.md](scripts/battle-search/README.md).
 - `pnpm typecheck` checks the scripts. The battle search's `game/` folder compiles only inside the game repo, so it is left out.
