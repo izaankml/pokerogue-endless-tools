@@ -213,27 +213,106 @@ function getDisplayFields(scene: BattleScene, pokemon: Pokemon): ReadonlySet<str
   return new Set(Object.keys(pokemon).filter(key => containerFields.has(key) || key.startsWith("_")));
 }
 
+/** A display container's children, which the harness keeps as a plain list. */
+interface DisplayContainer {
+  list: unknown[];
+}
+
+function isDisplayContainer<T>(node: T): node is T & DisplayContainer {
+  return Array.isArray((node as Partial<DisplayContainer> | null)?.list);
+}
+
 /**
- * The child list of every container under the given roots, with a copy of its children. The harness's containers are
- * plain lists, so setting the children back is all that undoing an add or a remove takes. Without it, the objects a
- * turn adds, such as damage numbers and the type icons a battle info redraws, would pile up across restores.
+ * Every container under the given roots, with a copy of its children. The harness's containers are plain lists, so
+ * setting the children back is all that undoing an add or a remove takes. Without it, the objects a turn adds, such
+ * as damage numbers and the type icons a battle info redraws, would pile up across restores.
  */
-function captureDisplayLists(roots: readonly unknown[]): [list: unknown[], children: unknown[]][] {
-  const captured: [unknown[], unknown[]][] = [];
+function captureDisplayLists(roots: readonly unknown[]): [container: DisplayContainer, children: unknown[]][] {
+  const captured: [DisplayContainer, unknown[]][] = [];
   const visited = new Set<unknown>();
   const visit = (node: unknown) => {
-    const list = (node as { list?: unknown } | null)?.list;
-    if (!Array.isArray(list) || visited.has(node)) {
+    if (!isDisplayContainer(node) || visited.has(node)) {
       return;
     }
     visited.add(node);
-    captured.push([list, [...list]]);
-    for (const child of list) {
+    captured.push([node, [...node.list]]);
+    for (const child of node.list) {
       visit(child);
     }
   };
   roots.forEach(visit);
   return captured;
+}
+
+/** The listener table of an `eventemitter3` emitter, such as Phaser's, whose members are private to it. */
+interface ListenerTable {
+  _events: Record<string, unknown>;
+  _eventsCount: number;
+}
+
+/**
+ * The listeners of an emitter, to put back on restore. Every sprite a turn creates registers a listener on the
+ * animation manager, which would otherwise keep the sprite alive and slow down every later turn.
+ */
+function captureListeners(emitter: unknown): () => void {
+  const table = emitter as ListenerTable;
+  const prototype = Object.getPrototypeOf(table._events);
+  const entries = Object.entries(table._events).map(([name, listeners]) => [
+    name,
+    Array.isArray(listeners) ? [...listeners] : listeners,
+  ]);
+  const count = table._eventsCount;
+  return () => {
+    const events = Object.create(prototype) as Record<string, unknown>;
+    for (const [name, listeners] of entries) {
+      events[name as string] = Array.isArray(listeners) ? [...listeners] : listeners;
+    }
+    table._events = events;
+    table._eventsCount = count;
+  };
+}
+
+/** The queues of Phaser's update list, whose members are private to it. */
+interface UpdateQueues {
+  _pending: unknown[];
+  _active: unknown[];
+  _destroy: unknown[];
+  _toProcess: number;
+}
+
+/** The scene's update list, to put back on restore; the headless harness never drains its queue of objects to add. */
+function captureUpdateList(scene: BattleScene): () => void {
+  const queues = scene.sys.updateList as unknown as UpdateQueues;
+  const pending = [...queues._pending];
+  const active = [...queues._active];
+  const destroying = [...queues._destroy];
+  const toProcess = queues._toProcess;
+  return () => {
+    queues._pending.splice(0, queues._pending.length, ...pending);
+    queues._active.splice(0, queues._active.length, ...active);
+    queues._destroy.splice(0, queues._destroy.length, ...destroying);
+    queues._toProcess = toProcess;
+  };
+}
+
+/**
+ * The icons each UI handler animates, to put back on restore. The party screen registers an icon for every slot each
+ * time it opens, such as at a faint, and never lets go of them.
+ */
+function captureIconAnimations(scene: BattleScene): () => void {
+  const iconMaps = scene.ui.handlers.flatMap(handler => {
+    const icons = (handler as unknown as { iconAnimHandler?: { icons?: unknown } }).iconAnimHandler?.icons;
+    return icons instanceof Map ? [icons] : [];
+  });
+  const saved = iconMaps.map(icons => [...icons]);
+  return () => {
+    iconMaps.forEach((icons, index) => {
+      icons.clear();
+      for (const [icon, state] of saved[index]) {
+        icons.set(icon, state);
+      }
+    });
+  };
 }
 
 /** Record the battle at a turn boundary, when no phase is queued. */
@@ -250,6 +329,15 @@ export function captureBattle(scene: BattleScene, keepFields = false): BattleSna
 
   const fieldChildren = [...scene.field.list];
   const displayLists = captureDisplayLists([scene.field, scene.fieldUI]);
+  // Only the UI's top two levels and the item bars, which turns add to; the handlers' deeper containers are many and
+  // keep their contents between turns.
+  const uiContainers = [scene.ui, ...scene.ui.list, scene["modifierBar"], scene["enemyModifierBar"]];
+  for (const container of uiContainers.filter(isDisplayContainer)) {
+    displayLists.push([container, [...container.list]]);
+  }
+  const restoreIconAnimations = captureIconAnimations(scene);
+  const restoreAnimationListeners = captureListeners(scene.anims);
+  const restoreUpdateList = captureUpdateList(scene);
   const visibility = allPokemon.map(pokemon => pokemon.visible);
   const randomState = Phaser.Math.RND.state();
   const fieldMembership = allPokemon.map(pokemon => (fieldChildren.includes(pokemon) ? "in" : "out")).join(",");
@@ -264,9 +352,13 @@ export function captureBattle(scene: BattleScene, keepFields = false): BattleSna
       for (const restoreRecord of restorers) {
         restoreRecord();
       }
-      for (const [list, children] of displayLists) {
-        list.splice(0, list.length, ...children);
+      // Set in place of filled, since emptying a harness container gives it a new list.
+      for (const [container, children] of displayLists) {
+        container.list = [...children];
       }
+      restoreIconAnimations();
+      restoreAnimationListeners();
+      restoreUpdateList();
       allPokemon.forEach((pokemon, index) => pokemon.setVisible(visibility[index]));
       Phaser.Math.RND.state(randomState);
     },

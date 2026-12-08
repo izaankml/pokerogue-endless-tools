@@ -77,8 +77,9 @@ try {
         stdio: "inherit",
         env: {
           ...process.env,
-          // The harness keeps a little memory for every turn played, more than the default heap allows a long search.
-          NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --max-old-space-size=12288`.trim(),
+          // A heap limit not far above what the search keeps live has the garbage collected sooner, which keeps the
+          // process's resident memory down.
+          NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --max-old-space-size=2048`.trim(),
           SAVE_PATH: savePath,
           LOG_PATH: logPath,
           LINE_PATH: linePath,

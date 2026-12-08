@@ -312,6 +312,8 @@ export class Simulator {
     if (createdDisplayObjects) {
       createdDisplayObjects.length = 0;
     }
+    // The prompt handler's spy on UI mode changes records every call; clearing the record keeps the spy in place.
+    vi.mocked(this.game.scene.ui["setModeInternal"]).mockClear();
   }
 
   /** The enemy party index named by the catch request, or else that of the only shiny enemy. */
