@@ -6,6 +6,7 @@ import { BattlerIndex } from "#enums/battler-index";
 import { BerryType } from "#enums/berry-type";
 import { BattlerTagType } from "#enums/battler-tag-type";
 import { Button } from "#enums/buttons";
+import { ChallengeType } from "#enums/challenge-type";
 import { MoveId } from "#enums/move-id";
 import { PokeballType } from "#enums/pokeball";
 import { SpeciesId } from "#enums/species-id";
@@ -17,6 +18,8 @@ import type { TitlePhase } from "#phases/title-phase";
 import type { GameManager } from "#test/framework/game-manager";
 import type { SessionSaveData } from "#types/save-data";
 import type { PartyUiHandler } from "#ui/party-ui-handler";
+import { applyChallenges } from "#utils/challenge-utils";
+import { BooleanHolder } from "#utils/common";
 import { AES, enc } from "crypto-js";
 import fs from "node:fs";
 import { vi } from "vitest";
@@ -389,6 +392,23 @@ export class Simulator {
       catchTarget: snapshotPokemon(catchTarget),
       messages,
     };
+  }
+
+  public get waveIndex(): number {
+    return this.game.scene.currentBattle.waveIndex;
+  }
+
+  /**
+   * Whether the party heal after this wave revives the fainted: it comes with the biome change after a wave that ends
+   * in 0, unless a challenge turns party heals off.
+   */
+  public partyHealsAfterWave(): boolean {
+    if ((this.waveIndex + 1) % 10 !== 1) {
+      return false;
+    }
+    const healStatus = new BooleanHolder(true);
+    applyChallenges(ChallengeType.PARTY_HEAL, healStatus);
+    return healStatus.value;
   }
 
   /** Your party with each move's PP left, and the commands the search tries for those on the field at turn 1. */

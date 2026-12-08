@@ -24,8 +24,11 @@ export interface SearchOptions {
   preSwitchKeep: number;
   /** Seeds the screening's random picks, as it does the battle's rolls. */
   seedShift: number;
-  /** Ranks lines that give up a Pokemon among the rest, for a wave whose party heal revives the fainted. */
-  cheapFaints: boolean;
+  /**
+   * Ranks lines that give up a Pokemon among the rest. Unset, it does so when the party heal after the wave revives
+   * the fainted.
+   */
+  cheapFaints?: boolean | undefined;
   /** Where other processes ask for jobs; without it, this process plays every turn. */
   socketPath?: string | undefined;
   /** How many processes play turns, this one included, for the log. */
@@ -278,10 +281,14 @@ export async function runSearch(simulator: Simulator, options: SearchOptions, lo
     if (options.workers > 1) {
       log(`playing turns in ${options.workers} processes; the others join once they have loaded the save`);
     }
-    if (options.cheapFaints) {
-      log(`each fainted Pokemon costs a line ${CHEAP_FAINT_COST} in place of ${FAINT_COST}`);
+    const cheapFaints = options.cheapFaints ?? simulator.partyHealsAfterWave();
+    if (cheapFaints) {
+      const reason = options.cheapFaints
+        ? "--cheap-faints"
+        : `the party heal after wave ${simulator.waveIndex} revives the fainted (--no-cheap-faints to turn this off)`;
+      log(`each fainted Pokemon costs a line ${CHEAP_FAINT_COST} in place of ${FAINT_COST}: ${reason}`);
     }
-    const faintCost = options.cheapFaints ? CHEAP_FAINT_COST : FAINT_COST;
+    const faintCost = cheapFaints ? CHEAP_FAINT_COST : FAINT_COST;
     const search = new Search(executor, queue, initial, log, options.workers, faintCost);
     const choices = preSwitchChoices(options.preSwitch, initial, log).filter(choice =>
       choice.some(species => species !== null),

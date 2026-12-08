@@ -13,6 +13,7 @@ import { exitCodeOf, spawnVitest, withGameCopy } from "./game-copy.ts";
 const HELPER_GRACE = 30_000;
 
 const { values: commandLineOptions } = parseArgs({
+  allowNegative: true,
   options: {
     /** Session export to load; defaults to the newest `*sessionData*.prsv` at the project root. */
     save: { type: "string" },
@@ -39,10 +40,10 @@ const { values: commandLineOptions } = parseArgs({
     /** Lines kept at each depth. */
     beam: { type: "string", default: "10" },
     /**
-     * Let lines that give up Pokemon to save turns rank among the rest, for a wave that ends in 0, where the party heal
-     * after the wave revives the fainted.
+     * Let lines that give up Pokemon to save turns rank among the rest. On by default when the party heal after the
+     * wave revives the fainted, as after a wave that ends in 0; `--no-cheap-faints` turns it off.
      */
-    "cheap-faints": { type: "boolean", default: false },
+    "cheap-faints": { type: "boolean" },
     /** Turns to search before giving up; 0 only logs the party and the enemies. */
     depth: { type: "string", default: "30" },
     /** Processes that play the search's turns, each with its own copy of the game. */
@@ -63,6 +64,8 @@ const replayPath = commandLineOptions.replay === undefined ? "" : path.resolve(c
 const searching = replayPath === "" && commandLineOptions.check === "0" && commandLineOptions.depth !== "0";
 const workerCount = searching ? Math.max(1, Math.floor(Number(commandLineOptions.workers)) || 1) : 1;
 const socketPath = workerCount > 1 ? path.join(os.tmpdir(), `battle-search-${process.pid}.sock`) : "";
+// Unset follows the wave: on when the party heal after it revives the fainted.
+const cheapFaints = commandLineOptions["cheap-faints"];
 
 fs.writeFileSync(logPath, "");
 console.log(`save: ${savePath}`);
@@ -82,7 +85,7 @@ const environment = {
   ALLOW_VERSION_MISMATCH: commandLineOptions["allow-version-mismatch"] ? "1" : "0",
   PRE_SWITCH: commandLineOptions["pre-switch"],
   PRE_SWITCH_KEEP: commandLineOptions["pre-switch-keep"],
-  CHEAP_FAINTS: commandLineOptions["cheap-faints"] ? "1" : "0",
+  CHEAP_FAINTS: cheapFaints === undefined ? "" : cheapFaints ? "1" : "0",
   WORKERS: String(workerCount),
   SOCKET_PATH: socketPath,
 };

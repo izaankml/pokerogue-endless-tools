@@ -30,7 +30,7 @@ The runner copies the `game/` folder into the checkout's `test/tests/scratch/`, 
 | `--pre-switch` | `auto` | Fields to also start from by switching at the prompts before turn 1: `auto` for the most promising few, `all`, `none`, or pairs such as `gourgeist+kyogre`, separated by commas |
 | `--pre-switch-keep` | `3` | How many fields `auto` keeps |
 | `--beam` | `10` | Lines kept at each depth |
-| `--cheap-faints` | off | Rank lines that give up Pokemon to save turns among the rest, for a wave that ends in 0 (see The score) |
+| `--cheap-faints` | on for a wave that ends in 0 | Rank lines that give up Pokemon to save turns among the rest (see The score); `--no-cheap-faints` turns it off |
 | `--depth` | `30` | Turns searched before giving up; `0` only logs the party and the enemies |
 | `--workers` | `4` | Processes that play turns during a search, the search's own included |
 | `--replay` | none | Line to replay in place of searching |
@@ -87,11 +87,11 @@ The game keeps a few values in JavaScript `#private` fields, which the snapshot 
 
 Lasting effects on the foe add to a line's score even before they show in its HP: Salt Cure, Heal Block, Leech Seed, Curse, poison, burn and a suppressed ability. At high waves the enemy's damage reduction tokens leave direct hits with almost no effect while its healing tokens restore a fifth of its HP each turn, so lines rest on these effects. On wave 3547, Heal Block and Gastro Acid from a Teravolt Kyogre got past Gholdengo's Good as Gold, and Salt Cure and Leech Seed did the damage. A shorter line came from the enemy's own damage tokens: Kyogre's Soak made Gholdengo pure Water, which let Chimecho's Boomburst hit it.
 
-Each fainted Pokemon of yours costs a line 2500, more than two broken shields on the foe are worth. On a wave that ends in 0, the party heal after the wave revives the fainted, and `--cheap-faints` lowers the cost to 200, so lines that give up a Pokemon to save turns rank among the rest. Among the lines that faint the foe at the same depth, the search still keeps the one with the fewest faints.
+Each fainted Pokemon of yours costs a line 2500, more than two broken shields on the foe are worth. After a wave that ends in 0, the biome changes and a party heal revives the fainted, so on such a wave the cost drops to 200 and lines that give up a Pokemon to save turns rank among the rest; the log says so near its start. A challenge that turns party heals off keeps the cost at 2500. `--cheap-faints` lowers the cost on any wave, and `--no-cheap-faints` keeps it at 2500 on a wave that ends in 0. Among the lines that faint the foe at the same depth, the search still keeps the one with the fewest faints.
 
-A line where the catch target faints is dropped; short of that, damage to it is fine, since a Master Ball catches it at any HP. Each segment it loses still costs a line 300, so that the lines kept do not all spend its HP early. Without that cost, on wave 5240 with `--cheap-faints`, every line kept had Tapu Bulu nearly fainted after four turns, from the recoil of its own Wood Hammer once the Pokemon that blocked it had fainted, and none survived the fifth.
+A line where the catch target faints is dropped; short of that, damage to it is fine, since a Master Ball catches it at any HP. Each segment it loses still costs a line 300, so that the lines kept do not all spend its HP early. Without that cost, on wave 5240 with cheap faints, every line kept had Tapu Bulu nearly fainted after four turns, from the recoil of its own Wood Hammer once the Pokemon that blocked it had fainted, and none survived the fifth.
 
-On wave 5240, the default search found a 7-turn line that gave up Teddiursa. `--cheap-faints` found a 5-turn line in 103 s that gave up Gourgeist instead: Tera Ghost Pyukumuku's Curse on turn 2, then Soak, which made the Ghost-type Cofagrigus Water type so that a freshly sent in Teddiursa's Fake Out could hit it. A beam of 20 found the same line, and a beam of 30 with the default costs found no line within 6 turns.
+On wave 5240, with faints at 2500, the search found a 7-turn line that gave up Teddiursa. With cheap faints it found a 5-turn line in 103 s that gave up Gourgeist instead: Tera Ghost Pyukumuku's Curse on turn 2, then Soak, which made the Ghost-type Cofagrigus Water type so that a freshly sent in Teddiursa's Fake Out could hit it. A beam of 20 found the same line, and a beam of 30 with the default costs found no line within 6 turns.
 
 ## Tests
 

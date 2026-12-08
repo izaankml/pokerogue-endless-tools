@@ -25,7 +25,8 @@ const CHECK_TRIALS = Number(process.env.CHECK_TRIALS ?? 0);
 const CHECK_TURNS = Number(process.env.CHECK_TURNS ?? 10);
 const PRE_SWITCH = (process.env.PRE_SWITCH ?? "").trim();
 const PRE_SWITCH_KEEP = Number(process.env.PRE_SWITCH_KEEP ?? 3);
-const CHEAP_FAINTS = process.env.CHEAP_FAINTS === "1";
+/** Forced on or off, or unset to follow the wave. */
+const CHEAP_FAINTS = process.env.CHEAP_FAINTS === "1" ? true : process.env.CHEAP_FAINTS === "0" ? false : undefined;
 /** 0 for the process that searches, or a positive number for one that only plays turns for it. */
 const WORKER_INDEX = Number(process.env.WORKER_INDEX ?? 0);
 const WORKERS = Number(process.env.WORKERS ?? 1);

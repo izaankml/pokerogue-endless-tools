@@ -34,6 +34,8 @@ interface Scenario {
   enemyLevel: number;
   /** Health segments of both enemies; 1 for no shields. */
   enemySegments: number;
+  /** The wave of the battle; after one that ends in 0, the party heal revives the fainted. */
+  wave: number;
 }
 
 /** Options for searching a scenario; a shallow depth keeps the tests quick. */
@@ -43,7 +45,6 @@ const searchOptions: SearchOptions = {
   preSwitch: "none",
   preSwitchKeep: 3,
   seedShift: 0,
-  cheapFaints: false,
   workers: 1,
 };
 
@@ -58,6 +59,7 @@ const scenarios = {
     playerLevel: 100,
     enemyLevel: 5,
     enemySegments: 1,
+    wave: 20,
   },
   /** Only a Pokemon on the bench can attack. */
   attackerOnBench: {
@@ -69,6 +71,7 @@ const scenarios = {
     playerLevel: 100,
     enemyLevel: 5,
     enemySegments: 1,
+    wave: 15,
   },
   /** The foe is a boss whose shields each stop a hit, so fainting it takes more than one turn. */
   shields: {
@@ -79,6 +82,7 @@ const scenarios = {
     playerLevel: 50,
     enemyLevel: 50,
     enemySegments: 4,
+    wave: 15,
   },
   /** Both Pokemon on the field can faint themselves, which brings up two replacement prompts. */
   faints: {
@@ -92,6 +96,7 @@ const scenarios = {
     playerLevel: 100,
     enemyLevel: 5,
     enemySegments: 1,
+    wave: 15,
   },
 } satisfies Record<string, Scenario>;
 
@@ -106,7 +111,7 @@ async function buildSave(game: GameManager, name: ScenarioName): Promise<void> {
   game.override
     .battleStyle("double")
     .battleType(BattleType.WILD)
-    .startingWave(15)
+    .startingWave(scenario.wave)
     .startingLevel(scenario.playerLevel)
     .enemySpecies(SpeciesId.MAGIKARP)
     .enemyLevel(scenario.enemyLevel)
@@ -137,16 +142,23 @@ async function openSave(game: GameManager, name: ScenarioName, log: string): Pro
   return simulator;
 }
 
+/** Search the scenario's save, returning the result together with the search's log. */
 async function search(
   game: GameManager,
   name: ScenarioName,
   options: Partial<SearchOptions> = {},
-): Promise<SearchResult> {
-  const { preSwitch, maxDepth } = { ...searchOptions, ...options };
-  const log = `${name}-search-${preSwitch}-depth-${maxDepth}`;
+): Promise<SearchResult & { log: string }> {
+  const { preSwitch, maxDepth, cheapFaints } = { ...searchOptions, ...options };
+  const log = `${name}-search-${preSwitch}-depth-${maxDepth}-faints-${cheapFaints ?? "by-wave"}`;
   const simulator = await openSave(game, name, log);
-  return runSearch(simulator, { ...searchOptions, ...options }, line => fs.appendFileSync(logPath(log), `${line}\n`));
+  const result = await runSearch(simulator, { ...searchOptions, ...options }, line =>
+    fs.appendFileSync(logPath(log), `${line}\n`),
+  );
+  return { ...result, log: fs.readFileSync(logPath(log), "utf8") };
 }
+
+/** The log line of a search that makes faints cheap. */
+const CHEAP_FAINTS_LOG = /each fainted Pokemon costs a line 200 in place of 2500/;
 
 /** The command the line gives the Pokemon in its turn, if any. */
 function commandOf(turn: TurnPlan, species: SpeciesId) {
@@ -182,11 +194,22 @@ describe("Battle search scenarios", () => {
       move: MoveId.TACKLE,
       target: BattlerIndex.ENEMY,
     });
+    // Wave 20 ends in 0, so the party heal after it revives the fainted.
+    expect(result.log).toMatch(CHEAP_FAINTS_LOG);
+    expect(result.log).toMatch(/the party heal after wave 20 revives the fainted/);
+  }, 120_000);
+
+  it("keeps faints costly on a wave that ends in 0 when told to", async () => {
+    const result = await search(game, "oneHit", { cheapFaints: false });
+    expect(result).toMatchObject({ outcome: "found", caught: true });
+    expect(result.log).not.toMatch(CHEAP_FAINTS_LOG);
   }, 120_000);
 
   it("switches the attacker in during turn 1 when the prompts before turn 1 are not used", async () => {
     const result = await search(game, "attackerOnBench");
     expect(result).toMatchObject({ outcome: "found", caught: true, replayDiffers: false });
+    // Wave 15 brings no party heal, so faints stay costly.
+    expect(result.log).not.toMatch(CHEAP_FAINTS_LOG);
     expect(result.line).toHaveLength(2);
     expect(Object.values(result.line![0].commands)).toContainEqual({ kind: "switch", species: SpeciesId.SNORLAX });
     expect(result.line![0].preSwitches).toBeUndefined();
