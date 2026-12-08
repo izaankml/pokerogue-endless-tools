@@ -86,7 +86,7 @@ The game keeps a few values in JavaScript `#private` fields, which the snapshot 
 
 Lasting effects on the foe add to a line's score even before they show in its HP: Salt Cure, Heal Block, Leech Seed, Curse, poison, burn and a suppressed ability. At high waves the enemy's damage reduction tokens leave direct hits with almost no effect while its healing tokens restore a fifth of its HP each turn, so lines rest on these effects. On wave 3547, Heal Block and Gastro Acid from a Teravolt Kyogre got past Gholdengo's Good as Gold, and Salt Cure and Leech Seed did the damage. A shorter line came from the enemy's own damage tokens: Kyogre's Soak made Gholdengo pure Water, which let Chimecho's Boomburst hit it.
 
-Fainted Pokemon of yours count against a line, and so do damage to the catch target and damage over time on it.
+Fainted Pokemon of yours count against a line. Damage to the catch target does not, since a Master Ball catches it at any HP; a line where it faints is dropped.
 
 ## Tests
 

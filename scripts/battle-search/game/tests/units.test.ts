@@ -111,14 +111,9 @@ describe("score", () => {
     expect(score(fainted, initial)).toBeLessThan(score(initial, initial));
   });
 
-  it("ranks damage and damage over time on the catch target below none, but not Heal Block", () => {
-    expect(score(battle({ foe: boss, catchTarget: pokemon({ hp: 60 }) }), initial)).toBeLessThan(
-      score(initial, initial),
-    );
-    expect(score(battle({ foe: boss, catchTarget: pokemon({ tags: ["SEEDED"] }) }), initial)).toBeLessThan(
-      score(initial, initial),
-    );
-    expect(score(battle({ foe: boss, catchTarget: pokemon({ tags: ["HEAL_BLOCK"] }) }), initial)).toBe(
+  it("ignores damage and effects on the catch target while it stands, since a Master Ball catches it at any HP", () => {
+    expect(score(battle({ foe: boss, catchTarget: pokemon({ hp: 1 }) }), initial)).toBe(score(initial, initial));
+    expect(score(battle({ foe: boss, catchTarget: pokemon({ tags: ["SEEDED"], status: "TOXIC" }) }), initial)).toBe(
       score(initial, initial),
     );
   });

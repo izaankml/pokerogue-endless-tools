@@ -50,24 +50,14 @@ export function segmentsLeft(pokemon: PokemonState, initial: PokemonState): numb
 
 /**
  * How promising a state is: higher is better, and negative infinity drops the line. `initial` is the state before
- * turn 1. Only the order of the scores matters.
+ * turn 1. Only the order of the scores matters. Damage to the catch target does not count, since a Master Ball
+ * catches it at any HP; only a line where it faints is dropped.
  */
 export function score(state: BattleState, initial: BattleState): number {
   if (state.catchTarget.fainted || state.gameOver) {
     return Number.NEGATIVE_INFINITY;
   }
   const faints = state.player.filter(member => member.fainted).length;
-  const segmentsLost = (pokemon: PokemonState, initialPokemon: PokemonState) =>
-    segmentsLeft(initialPokemon, initialPokemon) - segmentsLeft(pokemon, initialPokemon);
-  const foeProgress = segmentsLost(state.foe, initial.foe);
-  const catchTargetRisk = segmentsLost(state.catchTarget, initial.catchTarget);
-  // Heal Block on the catch target does no harm, but damage over time there could faint it.
-  const catchTargetWear = wearingEffects(state.catchTarget) - (state.catchTarget.tags.includes("HEAL_BLOCK") ? 1500 : 0);
-  return (
-    foeProgress * 1000
-    + wearingEffects(state.foe)
-    - faints * 2500
-    - catchTargetRisk * 300
-    - catchTargetWear
-  );
+  const foeProgress = segmentsLeft(initial.foe, initial.foe) - segmentsLeft(state.foe, initial.foe);
+  return foeProgress * 1000 + wearingEffects(state.foe) - faints * 2500;
 }

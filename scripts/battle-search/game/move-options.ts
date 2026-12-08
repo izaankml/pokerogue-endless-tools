@@ -22,7 +22,7 @@ function triesTera(pokemon: Pokemon): boolean {
 /**
  * The moves a Pokemon of yours on the field could be given, read from its moveset in the battle: each move it can
  * select, aimed at every enemy it can affect when the move needs a target. A damaging move is aimed at the catch
- * target only if it can make it flinch, since any other hit there only brings the catch target closer to fainting.
+ * target only if it can make it flinch, since any other hit there does nothing toward fainting the foe.
  * Nothing here may draw from the battle's random numbers, which would change the rolls that the live game sees.
  */
 export function moveOptions(pokemon: Pokemon, catchTarget: Pokemon): PlayerAction[] {
