@@ -7,6 +7,7 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "battle-search": "node scripts/battle-search/run.ts",
+    "battle-search:test": "node scripts/battle-search/test.ts",
     "decrypt-session": "node scripts/decrypt-session.ts"
   },
   "devDependencies": {

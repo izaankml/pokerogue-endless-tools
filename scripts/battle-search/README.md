@@ -31,6 +31,7 @@ The runner copies the `game/` folder into the checkout's `test/tests/scratch/`, 
 | `--pre-switch-keep` | `3` | How many fields `auto` keeps |
 | `--beam` | `10` | Lines kept at each depth |
 | `--depth` | `30` | Turns searched before giving up; `0` only logs the party and the enemies |
+| `--workers` | `4` | Processes that play turns during a search, the search's own included |
 | `--replay` | none | Line to replay in place of searching |
 | `--check` | `0` | Random lines to check snapshots against, in place of searching |
 | `--check-turns` | `10` | Turns in each line that `--check` plays |
@@ -57,11 +58,17 @@ The candidate commands come from the battle as loaded from the save, so they fol
 
 Loading a save in the Switch battle style asks, for each slot on the field, whether to switch before turn 1, which gives about two dozen fields with a full bench. Playing every pair of commands on turn 1 from all of them can take an hour, so by default (`--pre-switch auto`) the search screens them first: from each field it plays a sample of turn 1 that tries every command of each Pokemon once, with its partner's command picked at random, and ranks the fields by the best score the sample reaches, a field where the foe faints first. It keeps the best `--pre-switch-keep` fields and searches from them and from the field as saved; the log lists the ranking. `--pre-switch all` searches from every field, `--pre-switch none` from the saved field only, and named pairs such as `gourgeist+kyogre` from those fields, keeping whoever of a pair is already out in its slot. The search reaches each field by answering the prompts from the snapshot before turn 1, and the replay from the save goes through the prompts as the live game asks them, so a difference between the two shows up as a warning.
 
-When one of yours faints, it plays the turn again for each other Pokemon that could be sent in. It drops lines where the catch target faints or the run ends, merges lines that reach exactly the same state, and keeps the best `--beam` by `score`. At the first depth where a line faints the foe, it picks the one with the fewest of your Pokemon fainted, then the most HP left, and replays it from the save as a check.
+When one of yours faints, it plays the turn again for each other Pokemon that could be sent in, and when both on the field faint, for each order of sending in two of them. It drops lines where the catch target faints or the run ends, merges lines that reach exactly the same state, and keeps the best `--beam` by `score`. At the first depth where a line faints the foe, it picks the one with the fewest of your Pokemon fainted, then the most HP left, and replays it from the save as a check.
 
-Each turn played takes 25 to 200 ms, more as the battle fills with effects. Turn 1 is the costliest depth, since it plays every pair of commands from each starting field, after the screen of the switched fields. The log notes every 500 turns played. On wave 2830, a beam of 10 found a 12-turn line in under a minute with hand-picked commands. On wave 3547, a beam of 2 found a 5-turn line in under 5 minutes with the commands from the save and no switching before turn 1. On wave 5210, the default search found a 7-turn line in under 9 minutes after about 16,600 turns.
+Each turn played takes about 20 ms on wave 5210, more as the battle fills with effects. The harness skips redrawing the item bars, which only show icons: each redraw sorts the items by their translated names, which took about a third of every turn. Turn 1 is the costliest depth, since it plays every pair of commands from each starting field, after the screen of the switched fields. The log notes every 500 turns played. On wave 2830, a beam of 10 found a 12-turn line in under a minute with hand-picked commands. On wave 3547, a beam of 2 found a 5-turn line in under 5 minutes with the commands from the save and no switching before turn 1. On wave 5210, the default search found a 7-turn line in under 2.5 minutes after about 24,500 turns.
 
-A restore undoes what the turns played since the snapshot added to the harness (see Snapshots below), so memory stays near the harness's own, about 500 MB once garbage is collected, however many turns the search plays. Each depth's log line shows the heap in use, garbage included. Each line kept in the beam holds a snapshot of about 2 MB, so even a beam of 100 stays under 1 GB, and the runner sets a 2 GB heap limit, which has the garbage collected sooner than the default.
+A restore undoes what the turns played since the snapshot added to the harness (see Snapshots below), so memory stays near the harness's own, about 500 MB once garbage is collected, however many turns the search plays. Each depth's log line shows the heap in use, garbage included. Each line kept in the beam holds a snapshot of about 2 MB, so even a beam of 100 stays under 1 GB, and the runner sets a 2 GB heap limit for each process, which has the garbage collected sooner than the default.
+
+### Processes
+
+The turns of a depth are spread over `--workers` processes. The runner starts the search and one helper process for each other worker; each helper loads the save on its own and then asks the search for work over a Unix socket. The search splits each depth's turns into jobs of 16 commands from one line, plays jobs itself while any are waiting, and takes the results in job order, so the line found is the same for any number of processes. A helper keeps the snapshots of the lines it has played, and reaches any other line by replaying it from the nearest snapshot it holds, checking each turn boundary against the search's; those replays are the turns the FOUND line reports as played "to reach kept lines again". A job out for two minutes without a result is handed out again, and the first result back is kept. The FOUND line also lists how many turns each process played.
+
+On wave 5210, before replacements were tried in every order, four processes found the same line as one in 97 s against 353 s. Each process holds its own copy of the harness, so four processes take about four times the memory of one. `--workers 1` plays every turn in the search's own process; `--replay`, `--check` and `--depth 0` always use one process.
 
 Phase limits are measured in wall-clock time, so a computer that sleeps during a search ends it with a message that a phase did not end within 60000 ms. Keep it awake with `caffeinate -i pnpm battle-search ...` on macOS, and on power, since closing the lid on battery sleeps it regardless.
 
@@ -75,8 +82,20 @@ The game keeps a few values in JavaScript `#private` fields, which the snapshot 
 
 ## The score
 
-`score` measures the foe's HP lost in boss segments. Shields add nothing of their own, since a hit stops at the next shield and the HP left already reflects them. Each Sitrus Berry the foe holds counts as a quarter of its HP still to lose, so that making it eat the berry early is not mistaken for a setback.
+`score` measures the foe's progress in boss segments lost. A segment counts as lost once its shield breaks, even when a heal refills the HP afterwards, since heals restore HP but never shields; the HP above the next shield counts as one segment at most, since a hit stops there. Each Sitrus Berry the foe holds counts as a quarter of its HP still to lose, so that making it eat the berry early is not mistaken for a setback.
 
 Lasting effects on the foe add to a line's score even before they show in its HP: Salt Cure, Heal Block, Leech Seed, Curse, poison, burn and a suppressed ability. At high waves the enemy's damage reduction tokens leave direct hits with almost no effect while its healing tokens restore a fifth of its HP each turn, so lines rest on these effects. On wave 3547, Heal Block and Gastro Acid from a Teravolt Kyogre got past Gholdengo's Good as Gold, and Salt Cure and Leech Seed did the damage. A shorter line came from the enemy's own damage tokens: Kyogre's Soak made Gholdengo pure Water, which let Chimecho's Boomburst hit it.
 
 Fainted Pokemon of yours count against a line, and so do damage to the catch target and damage over time on it.
+
+## Tests
+
+`pnpm battle-search:test` runs the tests in `game/tests/` in the checkout's test harness, copied in and removed as for a search; `pnpm battle-search:test units` runs one file. `units.test.ts` covers the score, the commands tried each turn, the choice between lines, and the work queue over a real socket with stand-in processes. `scenarios.test.ts` builds small double battles in the harness, saves each as a session export, and searches it from the save as `pnpm battle-search` does:
+
+- a single-target hit faints the foe in one turn, where a move that hits both enemies would also faint the catch target;
+- the only attacker starts on the bench, so the line takes two turns, or one with a switch before turn 1;
+- a boss's shields stop each hit, so the line takes several turns, and a search limited to one turn reports the depth limit;
+- both Pokemon on the field faint themselves, which sends in every ordered pair from the bench, and random lines through those faints replay from the save as the snapshots played them;
+- the runner finds the same line with one process and with three, and the helpers play some of its turns.
+
+The scenario tests take about 25 seconds.

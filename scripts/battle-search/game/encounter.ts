@@ -38,6 +38,17 @@ function hpToLose(pokemon: PokemonState): number {
 }
 
 /**
+ * The HP a Pokemon has yet to lose, in boss segments, with `initial` its state before turn 1. While a shield is left,
+ * the HP above it counts as one segment at most: a heal refills that HP but not a broken shield, and a hit that
+ * reaches the shield takes all of it.
+ */
+export function segmentsLeft(pokemon: PokemonState, initial: PokemonState): number {
+  const segmentHp = pokemon.maxHp / (initial.shields + 1);
+  const segments = hpToLose(pokemon) / segmentHp;
+  return pokemon.shields > 0 ? pokemon.shields + Math.min(1, segments - pokemon.shields) : segments;
+}
+
+/**
  * How promising a state is: higher is better, and negative infinity drops the line. `initial` is the state before
  * turn 1. Only the order of the scores matters.
  */
@@ -46,12 +57,10 @@ export function score(state: BattleState, initial: BattleState): number {
     return Number.NEGATIVE_INFINITY;
   }
   const faints = state.player.filter(member => member.fainted).length;
-  // Measured in boss segments of HP. Shields get no weight of their own: a hit stops at the next shield,
-  // so the HP left already accounts for them.
-  const segmentsOf = (pokemon: PokemonState, initialPokemon: PokemonState) =>
-    ((hpToLose(initialPokemon) - hpToLose(pokemon)) / pokemon.maxHp) * (initialPokemon.shields + 1);
-  const foeProgress = segmentsOf(state.foe, initial.foe);
-  const catchTargetRisk = segmentsOf(state.catchTarget, initial.catchTarget);
+  const segmentsLost = (pokemon: PokemonState, initialPokemon: PokemonState) =>
+    segmentsLeft(initialPokemon, initialPokemon) - segmentsLeft(pokemon, initialPokemon);
+  const foeProgress = segmentsLost(state.foe, initial.foe);
+  const catchTargetRisk = segmentsLost(state.catchTarget, initial.catchTarget);
   // Heal Block on the catch target does no harm, but damage over time there could faint it.
   const catchTargetWear = wearingEffects(state.catchTarget) - (state.catchTarget.tags.includes("HEAL_BLOCK") ? 1500 : 0);
   return (

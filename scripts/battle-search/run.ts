@@ -1,11 +1,16 @@
 // Runs the battle search in `game/` inside the local PokeRogue repo's test harness against an exported session, then
 // removes the copy it placed there. See README.md in this folder.
 
-import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { defaultGameRoot, newestSessionExport, projectRoot } from "../session-export.ts";
+import { exitCodeOf, spawnVitest, withGameCopy } from "./game-copy.ts";
+
+/** How long the processes that play turns get to end on their own once the search has ended. */
+const HELPER_GRACE = 30_000;
 
 const { values: commandLineOptions } = parseArgs({
   options: {
@@ -35,6 +40,8 @@ const { values: commandLineOptions } = parseArgs({
     beam: { type: "string", default: "10" },
     /** Turns to search before giving up; 0 only logs the party and the enemies. */
     depth: { type: "string", default: "30" },
+    /** Processes that play the search's turns, each with its own copy of the game. */
+    workers: { type: "string", default: "4" },
     /** A nonzero value appends to the session seed, to test a line's luck against other seeds. */
     "seed-shift": { type: "string", default: "0" },
     log: { type: "string", default: path.join(projectRoot, "battle-search.log") },
@@ -48,60 +55,73 @@ const gameRoot = path.resolve(commandLineOptions.game);
 const logPath = path.resolve(commandLineOptions.log);
 const linePath = path.resolve(commandLineOptions.line);
 const replayPath = commandLineOptions.replay === undefined ? "" : path.resolve(commandLineOptions.replay);
+const searching = replayPath === "" && commandLineOptions.check === "0" && commandLineOptions.depth !== "0";
+const workerCount = searching ? Math.max(1, Math.floor(Number(commandLineOptions.workers)) || 1) : 1;
+const socketPath = workerCount > 1 ? path.join(os.tmpdir(), `battle-search-${process.pid}.sock`) : "";
 
-const scratchDirectory = path.join(gameRoot, "test/tests/scratch");
-const searchCopy = path.join(scratchDirectory, "battle-search");
-if (fs.existsSync(searchCopy)) {
-  throw new Error(`${searchCopy} already exists; another search may be running`);
-}
-const createdScratchDirectory = !fs.existsSync(scratchDirectory);
-fs.cpSync(path.join(import.meta.dirname, "game"), searchCopy, { recursive: true });
 fs.writeFileSync(logPath, "");
-
 console.log(`save: ${savePath}`);
 console.log(`progress: tail -f ${logPath}`);
 
-// Ctrl-C reaches vitest directly; staying alive lets the copy be removed afterwards.
-const ignoreSignal = () => {};
-process.on("SIGINT", ignoreSignal);
-process.on("SIGTERM", ignoreSignal);
+const environment = {
+  SAVE_PATH: savePath,
+  LOG_PATH: logPath,
+  LINE_PATH: linePath,
+  REPLAY: replayPath,
+  CHECK_TRIALS: commandLineOptions.check,
+  CHECK_TURNS: commandLineOptions["check-turns"],
+  BEAM_WIDTH: commandLineOptions.beam,
+  MAX_DEPTH: commandLineOptions.depth,
+  SEED_SHIFT: commandLineOptions["seed-shift"],
+  CATCH: commandLineOptions.catch,
+  ALLOW_VERSION_MISMATCH: commandLineOptions["allow-version-mismatch"] ? "1" : "0",
+  PRE_SWITCH: commandLineOptions["pre-switch"],
+  PRE_SWITCH_KEEP: commandLineOptions["pre-switch-keep"],
+  WORKERS: String(workerCount),
+  SOCKET_PATH: socketPath,
+};
 
-let exitCode = 1;
-try {
-  exitCode = await new Promise<number>((resolve, reject) => {
-    const vitest = spawn(
-      path.join(gameRoot, "node_modules/.bin/vitest"),
-      ["run", "--silent=true", path.relative(gameRoot, path.join(searchCopy, "search.test.ts"))],
-      {
-        cwd: gameRoot,
-        stdio: "inherit",
-        env: {
-          ...process.env,
-          // A heap limit not far above what the search keeps live has the garbage collected sooner, which keeps the
-          // process's resident memory down.
-          NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ""} --max-old-space-size=2048`.trim(),
-          SAVE_PATH: savePath,
-          LOG_PATH: logPath,
-          LINE_PATH: linePath,
-          REPLAY: replayPath,
-          CHECK_TRIALS: commandLineOptions.check,
-          CHECK_TURNS: commandLineOptions["check-turns"],
-          BEAM_WIDTH: commandLineOptions.beam,
-          MAX_DEPTH: commandLineOptions.depth,
-          SEED_SHIFT: commandLineOptions["seed-shift"],
-          CATCH: commandLineOptions.catch,
-          ALLOW_VERSION_MISMATCH: commandLineOptions["allow-version-mismatch"] ? "1" : "0",
-          PRE_SWITCH: commandLineOptions["pre-switch"],
-          PRE_SWITCH_KEEP: commandLineOptions["pre-switch-keep"],
-        },
-      },
-    );
-    vitest.on("error", reject);
-    vitest.on("exit", (code, signal) => resolve(code ?? (signal ? 1 : 0)));
-  });
-} finally {
-  fs.rmSync(createdScratchDirectory ? scratchDirectory : searchCopy, { recursive: true, force: true });
+/** A process that plays turns for the search; its output is shown only if it fails. */
+function startHelper(testFile: string, workerIndex: number): { child: ChildProcess; output: Buffer[] } {
+  const child = spawnVitest(gameRoot, [testFile], { ...environment, WORKER_INDEX: String(workerIndex) }, [
+    "ignore",
+    "pipe",
+    "pipe",
+  ]);
+  const output: Buffer[] = [];
+  child.stdout?.on("data", (chunk: Buffer) => output.push(chunk));
+  child.stderr?.on("data", (chunk: Buffer) => output.push(chunk));
+  return { child, output };
 }
+
+/** Wait for the helpers to end on their own, stop those that do not, and show the output of any that failed. */
+async function stopHelpers(helpers: readonly { child: ChildProcess; output: Buffer[] }[]): Promise<void> {
+  const timer = setTimeout(() => {
+    for (const { child } of helpers) {
+      child.kill("SIGTERM");
+    }
+  }, HELPER_GRACE);
+  const exitCodes = await Promise.all(helpers.map(({ child }) => exitCodeOf(child)));
+  clearTimeout(timer);
+  helpers.forEach(({ child, output }, index) => {
+    if (exitCodes[index] !== 0 && child.signalCode === null) {
+      console.log(`process ${index + 1} exited with code ${exitCodes[index]}:\n${Buffer.concat(output).toString()}`);
+    }
+  });
+}
+
+const exitCode = await withGameCopy(gameRoot, "battle-search", async copy => {
+  const testFile = path.join(copy, "search.test.ts");
+  const helpers = Array.from({ length: workerCount - 1 }, (_, index) => startHelper(testFile, index + 1));
+  try {
+    return await exitCodeOf(spawnVitest(gameRoot, [testFile], { ...environment, WORKER_INDEX: "0" }));
+  } finally {
+    await stopHelpers(helpers);
+    if (socketPath) {
+      fs.rmSync(socketPath, { force: true });
+    }
+  }
+});
 
 console.log(fs.readFileSync(logPath, "utf8"));
 process.exit(exitCode);
