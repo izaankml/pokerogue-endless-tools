@@ -38,6 +38,11 @@ const { values: commandLineOptions } = parseArgs({
     "check-turns": { type: "string", default: "10" },
     /** Lines kept at each depth. */
     beam: { type: "string", default: "10" },
+    /**
+     * Let lines that give up Pokemon to save turns rank among the rest, for a wave that ends in 0, where the party heal
+     * after the wave revives the fainted.
+     */
+    "cheap-faints": { type: "boolean", default: false },
     /** Turns to search before giving up; 0 only logs the party and the enemies. */
     depth: { type: "string", default: "30" },
     /** Processes that play the search's turns, each with its own copy of the game. */
@@ -77,6 +82,7 @@ const environment = {
   ALLOW_VERSION_MISMATCH: commandLineOptions["allow-version-mismatch"] ? "1" : "0",
   PRE_SWITCH: commandLineOptions["pre-switch"],
   PRE_SWITCH_KEEP: commandLineOptions["pre-switch-keep"],
+  CHEAP_FAINTS: commandLineOptions["cheap-faints"] ? "1" : "0",
   WORKERS: String(workerCount),
   SOCKET_PATH: socketPath,
 };

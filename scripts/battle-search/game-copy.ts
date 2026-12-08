@@ -7,7 +7,8 @@ import path from "node:path";
 
 /**
  * Copy `game/` into the checkout's `test/tests/scratch/<name>`, run `body` with the copy's path, and remove the copy
- * afterwards, also when the run is stopped with Ctrl-C, which reaches vitest directly.
+ * afterwards, also when the run is stopped with Ctrl-C, which reaches vitest directly. The scratch folder goes too
+ * once nothing else is in it, so that a run never removes another run's copy.
  */
 export async function withGameCopy<T>(gameRoot: string, name: string, body: (copy: string) => Promise<T>): Promise<T> {
   const scratchDirectory = path.join(gameRoot, "test/tests/scratch");
@@ -15,7 +16,6 @@ export async function withGameCopy<T>(gameRoot: string, name: string, body: (cop
   if (fs.existsSync(copy)) {
     throw new Error(`${copy} already exists; another run may be using it`);
   }
-  const createdScratchDirectory = !fs.existsSync(scratchDirectory);
   fs.cpSync(path.join(import.meta.dirname, "game"), copy, { recursive: true });
   const ignoreSignal = () => {};
   process.on("SIGINT", ignoreSignal);
@@ -23,7 +23,10 @@ export async function withGameCopy<T>(gameRoot: string, name: string, body: (cop
   try {
     return await body(copy);
   } finally {
-    fs.rmSync(createdScratchDirectory ? scratchDirectory : copy, { recursive: true, force: true });
+    fs.rmSync(copy, { recursive: true, force: true });
+    if (fs.existsSync(scratchDirectory) && fs.readdirSync(scratchDirectory).length === 0) {
+      fs.rmdirSync(scratchDirectory);
+    }
     process.off("SIGINT", ignoreSignal);
     process.off("SIGTERM", ignoreSignal);
   }

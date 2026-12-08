@@ -2,7 +2,7 @@ import { SpeciesId } from "#enums/species-id";
 import type net from "node:net";
 import { type BattleSnapshot, firstDifference } from "./battle-snapshot.ts";
 import { candidateTurns, compareSafety, isGoal, keepBest, screeningTurns, seededRandom } from "./beam.ts";
-import { score } from "./encounter.ts";
+import { CHEAP_FAINT_COST, FAINT_COST, score } from "./encounter.ts";
 import { type BattleLine, Executor, type Job, type JobResult, type PlayedTurn } from "./executor.ts";
 import { describeState, formatPreSwitches, formatTurn, type Simulator } from "./simulator.ts";
 import type { BattleState, PreSwitches, TurnCommands, TurnPlan } from "./types.ts";
@@ -24,6 +24,8 @@ export interface SearchOptions {
   preSwitchKeep: number;
   /** Seeds the screening's random picks, as it does the battle's rolls. */
   seedShift: number;
+  /** Ranks lines that give up a Pokemon among the rest, for a wave whose party heal revives the fainted. */
+  cheapFaints: boolean;
   /** Where other processes ask for jobs; without it, this process plays every turn. */
   socketPath?: string | undefined;
   /** How many processes play turns, this one included, for the log. */
@@ -104,6 +106,7 @@ class Search {
     private readonly initial: BattleState,
     private readonly log: Log,
     private readonly workers: number,
+    private readonly faintCost: number,
   ) {}
 
   public elapsedSeconds(): number {
@@ -131,7 +134,7 @@ class Search {
       line: [],
       fingerprints: [],
       state,
-      score: score(state, this.initial),
+      score: score(state, this.initial, this.faintCost),
       ended: false,
     };
   }
@@ -221,7 +224,7 @@ class Search {
       line: [...parent.line, plan],
       fingerprints: ended ? parent.fingerprints : [...parent.fingerprints, turn.fingerprint!],
       state: turn.state,
-      score: score(turn.state, this.initial),
+      score: score(turn.state, this.initial, this.faintCost),
       ended,
     };
   }
@@ -275,7 +278,11 @@ export async function runSearch(simulator: Simulator, options: SearchOptions, lo
     if (options.workers > 1) {
       log(`playing turns in ${options.workers} processes; the others join once they have loaded the save`);
     }
-    const search = new Search(executor, queue, initial, log, options.workers);
+    if (options.cheapFaints) {
+      log(`each fainted Pokemon costs a line ${CHEAP_FAINT_COST} in place of ${FAINT_COST}`);
+    }
+    const faintCost = options.cheapFaints ? CHEAP_FAINT_COST : FAINT_COST;
+    const search = new Search(executor, queue, initial, log, options.workers, faintCost);
     const choices = preSwitchChoices(options.preSwitch, initial, log).filter(choice =>
       choice.some(species => species !== null),
     );

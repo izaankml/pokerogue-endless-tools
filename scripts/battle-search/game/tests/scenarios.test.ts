@@ -43,6 +43,7 @@ const searchOptions: SearchOptions = {
   preSwitch: "none",
   preSwitchKeep: 3,
   seedShift: 0,
+  cheapFaints: false,
   workers: 1,
 };
 
@@ -259,13 +260,20 @@ describe("Battle search scenarios", () => {
             ...["--depth", "6", "--workers", String(workers), "--line", linePath],
             ...["--log", logPath(`shields-${workers}-processes`)],
           ],
-          { env: environment, stdio: "ignore" },
+          { env: environment, stdio: ["ignore", "ignore", "pipe"] },
         );
+        const errorOutput: Buffer[] = [];
+        child.stderr?.on("data", (chunk: Buffer) => errorOutput.push(chunk));
         child.on("error", reject);
         child.on("exit", code =>
           code === 0
             ? resolve(JSON.parse(fs.readFileSync(linePath, "utf8")) as TurnPlan[])
-            : reject(new Error(`the search with ${workers} processes exited with code ${code}`)),
+            : reject(
+                new Error(
+                  `the search with ${workers} processes exited with code ${code}: `
+                    + Buffer.concat(errorOutput).toString().slice(-2000),
+                ),
+              ),
         );
       });
     const oneProcess = await runSearchProcess(1);

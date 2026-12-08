@@ -13,7 +13,7 @@ import {
   screeningTurns,
   seededRandom,
 } from "../beam.ts";
-import { score, segmentsLeft } from "../encounter.ts";
+import { CHEAP_FAINT_COST, score, segmentsLeft } from "../encounter.ts";
 import type { Job, JobResult } from "../executor.ts";
 import type { BattleState, PokemonState } from "../types.ts";
 import { type JobRunner, serveQueue, WorkQueue, workForQueue } from "../work-queue.ts";
@@ -111,8 +111,22 @@ describe("score", () => {
     expect(score(fainted, initial)).toBeLessThan(score(initial, initial));
   });
 
-  it("ignores damage and effects on the catch target while it stands, since a Master Ball catches it at any HP", () => {
-    expect(score(battle({ foe: boss, catchTarget: pokemon({ hp: 1 }) }), initial)).toBe(score(initial, initial));
+  it("with cheap faints, ranks a faint that breaks a shield above no faint and no progress", () => {
+    const sacrifice = battle({
+      foe: { ...boss, shields: 9 },
+      player: [pokemon({ species: SpeciesId.SNORLAX, fainted: true, hp: 0 })],
+    });
+    expect(score(sacrifice, initial)).toBeLessThan(score(initial, initial));
+    expect(score(sacrifice, initial, CHEAP_FAINT_COST)).toBeGreaterThan(score(initial, initial, CHEAP_FAINT_COST));
+  });
+
+  it("counts the catch target's lost segments a little against a line, but not effects on it", () => {
+    const damaged = battle({ foe: boss, catchTarget: pokemon({ hp: 50 }) });
+    expect(score(damaged, initial)).toBeLessThan(score(initial, initial));
+    // Breaking a shield on the foe outweighs losing a segment of the catch target.
+    expect(score(battle({ foe: { ...boss, shields: 9 }, catchTarget: pokemon({ hp: 1 }) }), initial)).toBeGreaterThan(
+      score(initial, initial),
+    );
     expect(score(battle({ foe: boss, catchTarget: pokemon({ tags: ["SEEDED"], status: "TOXIC" }) }), initial)).toBe(
       score(initial, initial),
     );

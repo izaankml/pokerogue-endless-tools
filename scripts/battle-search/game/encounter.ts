@@ -48,16 +48,29 @@ export function segmentsLeft(pokemon: PokemonState, initial: PokemonState): numb
   return pokemon.shields > 0 ? pokemon.shields + Math.min(1, segments - pokemon.shields) : segments;
 }
 
+/** What each fainted Pokemon of yours costs a line. */
+export const FAINT_COST = 2500;
+/**
+ * The cost with `--cheap-faints`, for a wave that ends in 0, where the party heal after the wave revives the fainted.
+ * Lines that give up a Pokemon to save turns then rank among the rest.
+ */
+export const CHEAP_FAINT_COST = 200;
+
 /**
  * How promising a state is: higher is better, and negative infinity drops the line. `initial` is the state before
- * turn 1. Only the order of the scores matters. Damage to the catch target does not count, since a Master Ball
- * catches it at any HP; only a line where it faints is dropped.
+ * turn 1. Only the order of the scores matters.
+ *
+ * Only a line where the catch target faints is dropped, since a Master Ball catches it at any HP. Each segment it
+ * loses still counts a little against a line, so that the lines kept do not all spend its HP early and then lose it.
  */
-export function score(state: BattleState, initial: BattleState): number {
+export function score(state: BattleState, initial: BattleState, faintCost = FAINT_COST): number {
   if (state.catchTarget.fainted || state.gameOver) {
     return Number.NEGATIVE_INFINITY;
   }
   const faints = state.player.filter(member => member.fainted).length;
-  const foeProgress = segmentsLeft(initial.foe, initial.foe) - segmentsLeft(state.foe, initial.foe);
-  return foeProgress * 1000 + wearingEffects(state.foe) - faints * 2500;
+  const segmentsLost = (pokemon: PokemonState, initialPokemon: PokemonState) =>
+    segmentsLeft(initialPokemon, initialPokemon) - segmentsLeft(pokemon, initialPokemon);
+  const foeProgress = segmentsLost(state.foe, initial.foe);
+  const catchTargetLost = segmentsLost(state.catchTarget, initial.catchTarget);
+  return foeProgress * 1000 + wearingEffects(state.foe) - faints * faintCost - catchTargetLost * 300;
 }
