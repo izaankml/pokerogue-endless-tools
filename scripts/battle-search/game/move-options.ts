@@ -22,7 +22,8 @@ function triesTera(pokemon: Pokemon): boolean {
 /**
  * The moves a Pokemon of yours on the field could be given, read from its moveset in the battle: each move it can
  * select, aimed at every enemy it can affect when the move needs a target. A damaging move is aimed at the catch
- * target only if it can make it flinch, since any other hit there does nothing toward fainting the foe.
+ * target only if it can make it flinch, since any other hit there does nothing toward fainting the foe. A move that
+ * forces its target out, such as Roar, is never aimed at the catch target, which would flee.
  * Nothing here may draw from the battle's random numbers, which would change the rolls that the live game sees.
  */
 export function moveOptions(pokemon: Pokemon, catchTarget: Pokemon): PlayerAction[] {
@@ -48,11 +49,13 @@ export function moveOptions(pokemon: Pokemon, catchTarget: Pokemon): PlayerActio
       options.push({ kind: "move", move: move.id });
       continue;
     }
+    const forcesTargetOut = move.getAttrs("ForceSwitchOutAttr").some(attr => !attr["selfSwitch"]);
     for (const opponent of pokemon.getOpponents()) {
       const targetIndex = opponent.getBattlerIndex();
       const hitsCatchTarget = opponent === catchTarget && move.category !== MoveCategory.STATUS;
       if (
         !targets.includes(targetIndex)
+        || (opponent === catchTarget && forcesTargetOut)
         || (hitsCatchTarget && !move.hasAttr("FlinchAttr"))
         || opponent.getMoveEffectiveness(pokemon, move, ignoresAbilities) === 0
       ) {

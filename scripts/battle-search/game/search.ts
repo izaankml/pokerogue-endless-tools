@@ -41,7 +41,7 @@ export interface SearchResult {
   line?: TurnPlan[];
   /** The line with its battle and the field before each turn, as the replay from the save played it. */
   lineFile?: LineFile;
-  /** How many lines faint the foe at that depth. */
+  /** How many lines faint the foe or make it flee at that depth. */
   linesFound: number;
   /** Whether the line, replayed from the save, ends with the catch target caught. */
   caught: boolean;
@@ -53,7 +53,7 @@ export interface SearchResult {
 interface SearchNode extends BattleLine {
   state: BattleState;
   score: number;
-  /** Whether the battle cannot go on after the line: the foe or the catch target fainted, or the run ended. */
+  /** Whether the battle cannot go on after the line: the foe or the catch target fainted or fled, or the run ended. */
   ended: boolean;
 }
 
@@ -196,7 +196,7 @@ class Search {
 
   /**
    * The `keep` most promising of the given starting points, by the best score of a sample of turn 1 from each, a
-   * line that faints the foe ranking first. The ranking is logged.
+   * line that faints the foe or makes it flee ranking first. The ranking is logged.
    */
   public async screenStarts(candidates: readonly SearchNode[], keep: number, seedShift: number): Promise<SearchNode[]> {
     const random = seededRandom(seedShift + 1);
@@ -213,7 +213,8 @@ class Search {
     ranked.sort((left, right) => right.best - left.best);
     ranked.forEach(({ node, best, turns }, index) => {
       const field = node.state.field.map(species => SpeciesId[species]).join(" + ");
-      const result = best === Number.POSITIVE_INFINITY ? "faints the foe" : `best score ${Math.round(best)}`;
+      const result =
+        best === Number.POSITIVE_INFINITY ? "faints the foe or makes it flee" : `best score ${Math.round(best)}`;
       this.log(`   ${index < keep ? "kept" : "    "} ${field}: ${result} in ${turns} turns tried`);
     });
     return ranked.slice(0, keep).map(({ node }) => node);
@@ -262,8 +263,8 @@ async function startBattle(
 }
 
 /**
- * Search for the shortest line that faints the foe and leaves the catch target to catch, and replay the safest such
- * line from the save as the live game would play it.
+ * Search for the shortest line that faints the foe or makes it flee and leaves the catch target to catch, and replay
+ * the safest such line from the save as the live game would play it.
  */
 export async function runSearch(simulator: Simulator, options: SearchOptions, log: Log): Promise<SearchResult> {
   const queue = new WorkQueue();

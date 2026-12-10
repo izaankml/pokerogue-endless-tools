@@ -40,21 +40,26 @@ function pokemon(fields: Partial<PokemonState> = {}): PokemonState {
   };
 }
 
+/** An enemy, on the field unless it fainted, as the simulator reports one that has not fled. */
+function enemy(fields: Partial<PokemonState> = {}): PokemonState {
+  return pokemon({ onField: !fields.fainted, ...fields });
+}
+
 function battle(fields: Partial<BattleState> = {}): BattleState {
   return {
     turnsPlayed: 0,
     gameOver: false,
     player: [pokemon({ species: SpeciesId.SNORLAX, onField: true })],
     field: [SpeciesId.SNORLAX],
-    foe: pokemon({ species: SpeciesId.MAGIKARP }),
-    catchTarget: pokemon({ species: SpeciesId.FEEBAS }),
+    foe: enemy({ species: SpeciesId.MAGIKARP }),
+    catchTarget: enemy({ species: SpeciesId.FEEBAS }),
     messages: [],
     ...fields,
   };
 }
 
 /** A boss of 11 segments of 100 HP each, with all 10 shields, as before turn 1. */
-const boss = pokemon({ hp: 1100, maxHp: 1100, shields: 10 });
+const boss = enemy({ hp: 1100, maxHp: 1100, shields: 10 });
 
 describe("segmentsLeft", () => {
   it("counts every segment of a boss with all its shields", () => {
@@ -88,8 +93,11 @@ describe("segmentsLeft", () => {
 describe("score", () => {
   const initial = battle({ foe: boss });
 
-  it("drops a line where the catch target faints or the run ends", () => {
-    expect(score(battle({ foe: boss, catchTarget: pokemon({ fainted: true, hp: 0 }) }), initial)).toBe(
+  it("drops a line where the catch target faints or flees, or the run ends", () => {
+    expect(score(battle({ foe: boss, catchTarget: enemy({ fainted: true, hp: 0 }) }), initial)).toBe(
+      Number.NEGATIVE_INFINITY,
+    );
+    expect(score(battle({ foe: boss, catchTarget: enemy({ onField: false }) }), initial)).toBe(
       Number.NEGATIVE_INFINITY,
     );
     expect(score(battle({ foe: boss, gameOver: true }), initial)).toBe(Number.NEGATIVE_INFINITY);
@@ -121,13 +129,13 @@ describe("score", () => {
   });
 
   it("counts the catch target's lost segments a little against a line, but not effects on it", () => {
-    const damaged = battle({ foe: boss, catchTarget: pokemon({ hp: 50 }) });
+    const damaged = battle({ foe: boss, catchTarget: enemy({ hp: 50 }) });
     expect(score(damaged, initial)).toBeLessThan(score(initial, initial));
     // Breaking a shield on the foe outweighs losing a segment of the catch target.
-    expect(score(battle({ foe: { ...boss, shields: 9 }, catchTarget: pokemon({ hp: 1 }) }), initial)).toBeGreaterThan(
+    expect(score(battle({ foe: { ...boss, shields: 9 }, catchTarget: enemy({ hp: 1 }) }), initial)).toBeGreaterThan(
       score(initial, initial),
     );
-    expect(score(battle({ foe: boss, catchTarget: pokemon({ tags: ["SEEDED"], status: "TOXIC" }) }), initial)).toBe(
+    expect(score(battle({ foe: boss, catchTarget: enemy({ tags: ["SEEDED"], status: "TOXIC" }) }), initial)).toBe(
       score(initial, initial),
     );
   });
@@ -188,11 +196,13 @@ describe("choosing lines", () => {
     expect(ordered).toEqual([healthier, healthy, fainted]);
   });
 
-  it("counts a line as a goal only when the foe faints and the catch target and the run go on", () => {
-    expect(isGoal(battle({ foe: pokemon({ fainted: true }) }))).toBe(true);
+  it("counts a line as a goal only when the foe faints or flees and the catch target and the run go on", () => {
+    expect(isGoal(battle({ foe: enemy({ fainted: true }) }))).toBe(true);
+    expect(isGoal(battle({ foe: enemy({ onField: false }) }))).toBe(true);
     expect(isGoal(battle())).toBe(false);
-    expect(isGoal(battle({ foe: pokemon({ fainted: true }), catchTarget: pokemon({ fainted: true }) }))).toBe(false);
-    expect(isGoal(battle({ foe: pokemon({ fainted: true }), gameOver: true }))).toBe(false);
+    expect(isGoal(battle({ foe: enemy({ fainted: true }), catchTarget: enemy({ fainted: true }) }))).toBe(false);
+    expect(isGoal(battle({ foe: enemy({ fainted: true }), catchTarget: enemy({ onField: false }) }))).toBe(false);
+    expect(isGoal(battle({ foe: enemy({ fainted: true }), gameOver: true }))).toBe(false);
   });
 
   it("answers replacement prompts in every order", () => {

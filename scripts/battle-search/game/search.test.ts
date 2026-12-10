@@ -7,9 +7,9 @@ import { runCheck, runSearch, runWorker } from "./search.ts";
 import { readLine, Simulator } from "./simulator.ts";
 
 /**
- * Searches for commands that faint one enemy of a double battle and leave the other to catch, playing an exported
- * Endless session in the game's test harness. `run.ts` copies this folder into the game repo and runs this file in
- * one process that searches and in any others that play turns for it.
+ * Searches for commands that faint one enemy of a double battle, or make it flee, and leave the other to catch,
+ * playing an exported Endless session in the game's test harness. `run.ts` copies this folder into the game repo and
+ * runs this file in one process that searches and in any others that play turns for it.
  */
 
 const SAVE_PATH = process.env.SAVE_PATH ?? "";
@@ -65,7 +65,9 @@ describe("Battle search", () => {
       for (const pass of ["first load", "reload"]) {
         writeLog(`=== replay (${pass}) seedShift=${SEED_SHIFT}`);
         const replay = await simulator.replayFromSave(line, { log: true });
-        writeLog(`RESULT caught=${replay.caught} foeFainted=${replay.state.foe.fainted}`);
+        const foe = replay.state.foe;
+        const foeOutcome = foe.fainted ? "fainted" : foe.onField ? "on the field" : "fled";
+        writeLog(`RESULT caught=${replay.caught} foe=${foeOutcome}`);
         // Rewrites the line with the fields this save gives, which a line from an older search lacks.
         if (pass === "first load" && SEED_SHIFT === 0) {
           fs.writeFileSync(LINE_PATH, JSON.stringify(replay.lineFile));

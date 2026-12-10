@@ -69,7 +69,7 @@ export interface BattleState {
   gameOver: boolean;
   player: PokemonState[];
   field: SpeciesId[];
-  /** The enemy that must faint. */
+  /** The enemy that must faint or flee. */
   foe: PokemonState;
   /** The enemy to catch. */
   catchTarget: PokemonState;

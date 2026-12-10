@@ -48,6 +48,14 @@ export function segmentsLeft(pokemon: PokemonState, initial: PokemonState): numb
   return pokemon.shields > 0 ? pokemon.shields + Math.min(1, segments - pokemon.shields) : segments;
 }
 
+/**
+ * Whether an enemy is out of the battle: fainted, or fled, as a wild Pokemon does when Roar hits it or it uses
+ * Teleport. Either way, a ball can be thrown at the enemy left.
+ */
+export function hasLeftBattle(enemy: PokemonState): boolean {
+  return enemy.fainted || !enemy.onField;
+}
+
 /** What each fainted Pokemon of yours costs a line. */
 export const FAINT_COST = 2500;
 /**
@@ -60,11 +68,12 @@ export const CHEAP_FAINT_COST = 200;
  * How promising a state is: higher is better, and negative infinity drops the line. `initial` is the state before
  * turn 1. Only the order of the scores matters.
  *
- * Only a line where the catch target faints is dropped, since a Master Ball catches it at any HP. Each segment it
- * loses still counts a little against a line, so that the lines kept do not all spend its HP early and then lose it.
+ * Only a line where the catch target faints or flees is dropped, since a Master Ball catches it at any HP. Each
+ * segment it loses still counts a little against a line, so that the lines kept do not all spend its HP early and
+ * then lose it.
  */
 export function score(state: BattleState, initial: BattleState, faintCost = FAINT_COST): number {
-  if (state.catchTarget.fainted || state.gameOver) {
+  if (hasLeftBattle(state.catchTarget) || state.gameOver) {
     return Number.NEGATIVE_INFINITY;
   }
   const faints = state.player.filter(member => member.fainted).length;

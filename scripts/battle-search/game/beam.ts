@@ -1,11 +1,12 @@
 import type { SpeciesId } from "#enums/species-id";
-import { candidateActions } from "./encounter.ts";
+import { candidateActions, hasLeftBattle } from "./encounter.ts";
 import type { BattleState, TurnCommands } from "./types.ts";
 
 // The search's choices that need no game: which turns to try, which lines to keep and which goal to pick.
 
+/** Whether the foe has fainted or fled, leaving the catch target alone on the field to catch. */
 export function isGoal(state: BattleState): boolean {
-  return state.foe.fainted && !state.catchTarget.fainted && !state.gameOver;
+  return hasLeftBattle(state.foe) && !hasLeftBattle(state.catchTarget) && !state.gameOver;
 }
 
 /**

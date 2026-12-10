@@ -24,6 +24,7 @@ import { AES, enc } from "crypto-js";
 import fs from "node:fs";
 import { vi } from "vitest";
 import { type BattleSnapshot, captureBattle } from "./battle-snapshot.ts";
+import { hasLeftBattle } from "./encounter.ts";
 import { moveOptions } from "./move-options.ts";
 import type {
   BattleState,
@@ -56,7 +57,7 @@ export interface SimulatorOptions {
 
 /** How a turn ended. */
 export interface TurnOutcome {
-  /** No next turn follows: the foe or the catch target fainted, the run ended or the battle was won. */
+  /** No next turn follows: the foe or the catch target fainted or fled, the run ended or the battle was won. */
   terminal: boolean;
   gameOver: boolean;
   messages: string[];
@@ -458,7 +459,7 @@ export class Simulator {
 
   /**
    * Play one turn from a turn boundary or from turn 1's command. With `continueAfterGoal`, a turn that faints the
-   * foe runs on to the next boundary, so that a ball can be thrown.
+   * foe or makes it flee runs on to the next boundary, so that a ball can be thrown.
    */
   public async playTurn(
     plan: TurnPlan,
@@ -512,7 +513,9 @@ export class Simulator {
       replacementChoices: [],
     };
     const { foe, catchTarget } = this.getEnemies();
-    if (outcome.gameOver || catchTarget.isFainted() || (foe.isFainted() && !options.continueAfterGoal)) {
+    // Fainted or fled, as hasLeftBattle decides from a Pokemon's state.
+    const hasLeft = (enemy: Pokemon) => enemy.isFainted() || !enemy.isOnField();
+    if (outcome.gameOver || hasLeft(catchTarget) || (hasLeft(foe) && !options.continueAfterGoal)) {
       this.logMessages(options.log, outcome.messages);
       return outcome;
     }
@@ -549,7 +552,7 @@ export class Simulator {
     }
   }
 
-  /** From the boundary after the foe faints, throw a Master Ball at the catch target. */
+  /** From the boundary after the foe faints or flees, throw a Master Ball at the catch target. */
   public async throwMasterBall(log: boolean): Promise<boolean> {
     this.caught = false;
     this.game.textInterceptor.clearLogs();
@@ -563,7 +566,8 @@ export class Simulator {
   }
 
   /**
-   * Load the save and play a line turn by turn, as the live game would, then throw a Master Ball if the foe fainted.
+   * Load the save and play a line turn by turn, as the live game would, then throw a Master Ball if the foe fainted
+   * or fled.
    * Returns the final state, the fingerprint at each turn boundary reached, and the line with the field before each
    * turn played.
    */
@@ -593,7 +597,7 @@ export class Simulator {
       }
       const state = this.describe(turnIndex + 1, outcome.gameOver, outcome.messages);
       const lastTurn = turnIndex === line.length - 1;
-      if (outcome.terminal || (lastTurn && !state.foe.fainted)) {
+      if (outcome.terminal || (lastTurn && !hasLeftBattle(state.foe))) {
         return { state, boundaries, caught: false, lineFile };
       }
     }

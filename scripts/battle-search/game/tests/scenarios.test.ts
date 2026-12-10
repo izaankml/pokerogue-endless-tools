@@ -61,6 +61,17 @@ const scenarios = {
     enemySegments: 1,
     wave: 20,
   },
+  /** Nothing can faint the foe, but Roar makes it flee, which leaves the catch target alone on the field. */
+  roar: {
+    party: [
+      { species: SpeciesId.CHANSEY, moves: [MoveId.ROAR] },
+      { species: SpeciesId.BLISSEY, moves: [MoveId.SPLASH] },
+    ],
+    playerLevel: 100,
+    enemyLevel: 5,
+    enemySegments: 1,
+    wave: 15,
+  },
   /** Only a Pokemon on the bench can attack. */
   attackerOnBench: {
     party: [
@@ -203,6 +214,18 @@ describe("Battle search scenarios", () => {
     const result = await search(game, "oneHit", { cheapFaints: false });
     expect(result).toMatchObject({ outcome: "found", caught: true });
     expect(result.log).not.toMatch(CHEAP_FAINTS_LOG);
+  }, 120_000);
+
+  it("makes the foe flee with Roar, which it never aims at the catch target", async () => {
+    const result = await search(game, "roar");
+    expect(result).toMatchObject({ outcome: "found", caught: true, replayDiffers: false });
+    expect(result.line).toHaveLength(1);
+    expect(commandOf(result.line![0], SpeciesId.CHANSEY)).toEqual({
+      kind: "move",
+      move: MoveId.ROAR,
+      target: BattlerIndex.ENEMY,
+    });
+    expect(result.log).toMatch(/CHANSEY: .* tries=ROAR -> ENEMY$/m);
   }, 120_000);
 
   it("switches the attacker in during turn 1 when the prompts before turn 1 are not used", async () => {
