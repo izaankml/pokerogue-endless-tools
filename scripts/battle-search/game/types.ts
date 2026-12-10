@@ -21,6 +21,29 @@ export interface TurnPlan {
   preSwitches?: PreSwitches;
 }
 
+/** A Pokemon on the field before a turn, as the live game shows it while the turn's commands are chosen. */
+export interface FieldMember {
+  species: SpeciesId;
+  hp: number;
+  /** Boss shields left; 0 for a Pokemon that is not a boss. */
+  shields: number;
+}
+
+/**
+ * A line as the search writes it, for `--replay` and for following it in the live game with Rogue Lens: the battle
+ * it is for, and each turn with the field expected before it, from the replay from the save.
+ */
+export interface LineFile {
+  /** The game version of the checkout that played the line. */
+  gameVersion: string;
+  waveIndex: number;
+  /** The enemy party's species, left first. */
+  enemies: SpeciesId[];
+  /** Enemy party index of the Pokemon to catch. */
+  catchSlot: number;
+  turns: (TurnPlan & { fieldBefore: FieldMember[] })[];
+}
+
 export interface PokemonState {
   species: SpeciesId;
   name: string;

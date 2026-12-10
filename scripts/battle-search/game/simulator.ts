@@ -25,7 +25,16 @@ import fs from "node:fs";
 import { vi } from "vitest";
 import { type BattleSnapshot, captureBattle } from "./battle-snapshot.ts";
 import { moveOptions } from "./move-options.ts";
-import type { BattleState, PlayerAction, PokemonState, PreSwitches, TurnCommands, TurnPlan } from "./types.ts";
+import type {
+  BattleState,
+  FieldMember,
+  LineFile,
+  PlayerAction,
+  PokemonState,
+  PreSwitches,
+  TurnCommands,
+  TurnPlan,
+} from "./types.ts";
 
 const PHASE_TIMEOUT = 60_000;
 
@@ -86,10 +95,16 @@ export function formatTurn(plan: TurnPlan): string {
   return plan.preSwitches ? `${formatPreSwitches(plan.preSwitches)}; ${turn}` : turn;
 }
 
-/** Read a line written by the search; a line without replacements uses the default order. */
+/**
+ * Read a line written by the search, with or without the battle and the fields it expects; a line without
+ * replacements uses the default order.
+ */
 export function readLine(path: string): TurnPlan[] {
-  const entries = JSON.parse(fs.readFileSync(path, "utf8")) as (TurnPlan | TurnCommands)[];
-  return entries.map(entry =>
+  const contents = JSON.parse(fs.readFileSync(path, "utf8")) as LineFile | (TurnPlan | TurnCommands)[];
+  if (!Array.isArray(contents)) {
+    return contents.turns.map(({ fieldBefore: _, ...plan }) => plan);
+  }
+  return contents.map(entry =>
     "commands" in entry && "replacements" in entry
       ? (entry as TurnPlan)
       : { commands: entry as TurnCommands, replacements: [] },
@@ -394,6 +409,18 @@ export class Simulator {
     };
   }
 
+  /** Your Pokemon on the field and then the enemies, with the HP and shields the live game shows for each. */
+  public describeField(): FieldMember[] {
+    const scene = this.game.scene;
+    return [...scene.getPlayerField().filter(pokemon => pokemon.isActive(true)), ...scene.getEnemyParty()].map(
+      pokemon => ({
+        species: pokemon.species.speciesId,
+        hp: pokemon.hp,
+        shields: pokemon.isBoss() ? (pokemon as EnemyPokemon).bossSegmentIndex : 0,
+      }),
+    );
+  }
+
   public get waveIndex(): number {
     return this.game.scene.currentBattle.waveIndex;
   }
@@ -537,16 +564,25 @@ export class Simulator {
 
   /**
    * Load the save and play a line turn by turn, as the live game would, then throw a Master Ball if the foe fainted.
-   * Returns the final state and the fingerprint at each turn boundary reached.
+   * Returns the final state, the fingerprint at each turn boundary reached, and the line with the field before each
+   * turn played.
    */
   public async replayFromSave(
     line: TurnPlan[],
     options: { log?: boolean; keepFields?: boolean } = {},
-  ): Promise<{ state: BattleState; boundaries: BattleSnapshot[]; caught: boolean }> {
+  ): Promise<{ state: BattleState; boundaries: BattleSnapshot[]; caught: boolean; lineFile: LineFile }> {
     await this.load(line[0]?.preSwitches);
+    const lineFile: LineFile = {
+      gameVersion: this.game.scene.game.config.gameVersion,
+      waveIndex: this.waveIndex,
+      enemies: this.game.scene.getEnemyParty().map(pokemon => pokemon.species.speciesId),
+      catchSlot: this.catchSlot,
+      turns: [],
+    };
     const boundaries: BattleSnapshot[] = [];
     let outcome: TurnOutcome | undefined;
     for (let turnIndex = 0; turnIndex < line.length; turnIndex++) {
+      lineFile.turns.push({ ...line[turnIndex], fieldBefore: this.describeField() });
       outcome = await this.playTurn(line[turnIndex], {
         log: options.log,
         turnNumber: turnIndex + 1,
@@ -558,10 +594,10 @@ export class Simulator {
       const state = this.describe(turnIndex + 1, outcome.gameOver, outcome.messages);
       const lastTurn = turnIndex === line.length - 1;
       if (outcome.terminal || (lastTurn && !state.foe.fainted)) {
-        return { state, boundaries, caught: false };
+        return { state, boundaries, caught: false, lineFile };
       }
     }
     const caught = line.length > 0 && (await this.throwMasterBall(options.log ?? false));
-    return { state: this.describe(line.length, false, outcome?.messages ?? []), boundaries, caught };
+    return { state: this.describe(line.length, false, outcome?.messages ?? []), boundaries, caught, lineFile };
   }
 }

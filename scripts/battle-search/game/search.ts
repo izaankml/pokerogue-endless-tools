@@ -5,7 +5,7 @@ import { candidateTurns, compareSafety, isGoal, keepBest, screeningTurns, seeded
 import { CHEAP_FAINT_COST, FAINT_COST, score } from "./encounter.ts";
 import { type BattleLine, Executor, type Job, type JobResult, type PlayedTurn } from "./executor.ts";
 import { describeState, formatPreSwitches, formatTurn, type Simulator } from "./simulator.ts";
-import type { BattleState, PreSwitches, TurnCommands, TurnPlan } from "./types.ts";
+import type { BattleState, LineFile, PreSwitches, TurnCommands, TurnPlan } from "./types.ts";
 import { serveQueue, WorkQueue, workForQueue } from "./work-queue.ts";
 
 /** Commands per job, few enough to spread a depth evenly over the processes. */
@@ -39,6 +39,8 @@ export interface SearchResult {
   outcome: "found" | "no viable lines" | "depth limit";
   /** The safest of the shortest lines found. */
   line?: TurnPlan[];
+  /** The line with its battle and the field before each turn, as the replay from the save played it. */
+  lineFile?: LineFile;
   /** How many lines faint the foe at that depth. */
   linesFound: number;
   /** Whether the line, replayed from the save, ends with the catch target caught. */
@@ -389,6 +391,7 @@ async function finishWithGoal(
   return {
     outcome: "found",
     line: chosen.line,
+    lineFile: replay.lineFile,
     linesFound: goals.length,
     caught: replay.caught,
     replayDiffers: differingTurn !== -1,

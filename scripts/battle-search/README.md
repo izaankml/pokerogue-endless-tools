@@ -7,7 +7,7 @@ A line it finds plays out the same way in the live game. The battle's random num
 ## Requirements
 
 - A PokeRogue checkout at `../pokerogue/beta` (or `--game <path>`) with its dependencies installed, on the same game version as the live game. A different version can roll differently.
-- A session export (`*sessionData*.prsv`) at the root of this repo. The newest one is used unless you pass `--save <path>`.
+- A session export (`*sessionData*.prsv`) at the root of this repo. The newest one is used unless you pass `--save <path>`, which takes a file or a folder such as `~/Downloads` to use the newest export in.
 
 The runner copies the `game/` folder into the checkout's `test/tests/scratch/`, runs it with vitest, and removes the copy afterwards, also when the run is stopped with Ctrl-C. The files in `game/` only compile there, so this repo's typecheck leaves them out.
 
@@ -17,13 +17,16 @@ The runner copies the `game/` folder into the checkout's `test/tests/scratch/`, 
 2. Optionally, edit `game/encounter.ts` to speed up or steer the search:
    - `SKIP_MOVES`: moves never to try. Every command left out makes each turn cheaper.
    - `score`: how promising a state is. Only the order of the scores matters.
-3. `pnpm battle-search --catch <species>` searches. `battle-search.log` shows the progress of each depth; follow it with `tail -f`. A found line goes to `battle-search.line.json`, and the log ends with that line played from the save turn by turn and a Master Ball thrown at the end.
-4. `pnpm battle-search --catch <species> --replay battle-search.line.json` plays a line twice, once through the title screen and once through a reload, to check that both give the same result.
+3. `pnpm battle-search --catch <species>` searches. `battle-search.log` shows the progress of each depth; follow it with `tail -f`. A found line goes to `battle-search.line.json`, and the log ends with that line played from the save turn by turn and a Master Ball thrown at the end. The line file also holds the wave, the checkout's game version, both enemies and, before each turn, the HP and boss shields of the Pokemon on the field, as that replay from the save played them (see The line file).
+4. `pnpm battle-search --catch <species> --replay battle-search.line.json` plays a line twice, once through the title screen and once through a reload, to check that both give the same result. It also writes the line again to `--line`, with the HP before each turn from this save, which brings a line from before the line file held them up to date. With `--seed-shift`, it leaves the file alone.
 5. In the game, refresh, choose Continue, and enter the line turn by turn. `ENEMY` is the left enemy and `ENEMY_2` the right. "Before turn 1" names who to send in at the switch prompts that come up as the save loads, which needs the Switch battle style. `TERA +` means to Terastallize with that move. "Then send in" names who to choose when one of yours faints. If a turn's messages differ from the log, refresh and start again from turn 1.
+
+   With a personal build of [Rogue Lens](https://github.com/izaankml/rogue-lens), load `battle-search.line.json` on its settings page instead. On the line's wave, a panel shows each turn's commands, the game's menus outline what to choose, and each turn's HP is checked against the line. In a wild double battle, its toolbar menu also lists the steps to start a search, with a command to paste into a terminal: `cd` to this repo, then `pnpm battle-search` with `--catch`, `--save` set to the folder exports download to, and `--wave`.
 
 | Option | Default | Meaning |
 | --- | --- | --- |
-| `--save` | newest `*sessionData*.prsv` here | Session export to load |
+| `--save` | newest `*sessionData*.prsv` here | Session export to load, or a folder to load the newest export in |
+| `--wave` | none | Wave the export must be from; the run stops on an export from another wave |
 | `--game` | `../pokerogue/beta` | PokeRogue checkout that runs the search |
 | `--catch` | the only shiny enemy | Enemy to catch, by species name or by `1` (left) or `2` (right) |
 | `--allow-version-mismatch` | off | Search a save from another game version than the checkout's |
@@ -38,7 +41,7 @@ The runner copies the `game/` folder into the checkout's `test/tests/scratch/`, 
 | `--check-turns` | `10` | Turns in each line that `--check` plays |
 | `--seed-shift` | `0` | Appends to the session seed, to see whether a line depends on this seed's luck |
 | `--log` | `battle-search.log` | Progress and replay log |
-| `--line` | `battle-search.line.json` | Where a found line is written |
+| `--line` | `battle-search.line.json` | Where a found line is written, and where `--replay` writes the line it plays |
 
 ## Using it on another run
 
@@ -93,13 +96,24 @@ A line where the catch target faints is dropped; short of that, damage to it is 
 
 On wave 5240, with faints at 2500, the search found a 7-turn line that gave up Teddiursa. With cheap faints it found a 5-turn line in 103 s that gave up Gourgeist instead: Tera Ghost Pyukumuku's Curse on turn 2, then Soak, which made the Ghost-type Cofagrigus Water type so that a freshly sent in Teddiursa's Fake Out could hit it. A beam of 20 found the same line, and a beam of 30 with the default costs found no line within 6 turns.
 
+## The line file
+
+`battle-search.line.json` holds one JSON object:
+
+- `gameVersion`: the checkout's game version, which played the line
+- `waveIndex`, and `enemies`: the enemy party's species IDs, left first
+- `catchSlot`: the enemy party index of the Pokemon to catch
+- `turns`: for each turn, `commands` by the species ID of each of yours on the field, `replacements` in the order the game asks, `preSwitches` on turn 1 when the line switches at the prompts before it, and `fieldBefore`: the species, HP and boss shields of yours on the field and then both enemies, as the turn's commands are chosen
+
+The battle's rolls are fixed by the save, so the live game shows the same HP and shields before each turn as long as every command went in as the line gives it. Rogue Lens compares them to tell when a turn went differently. `--replay` also reads a line from before the file held the battle, a list of turns.
+
 ## Tests
 
 `pnpm battle-search:test` runs the tests in `game/tests/` in the checkout's test harness, copied in and removed as for a search; `pnpm battle-search:test units` runs one file. `units.test.ts` covers the score, the commands tried each turn, the choice between lines, and the work queue over a real socket with stand-in processes. `scenarios.test.ts` builds small double battles in the harness, saves each as a session export, and searches it from the save as `pnpm battle-search` does:
 
 - a single-target hit faints the foe in one turn, where a move that hits both enemies would also faint the catch target;
 - the only attacker starts on the bench, so the line takes two turns, or one with a switch before turn 1;
-- a boss's shields stop each hit, so the line takes several turns, and a search limited to one turn reports the depth limit;
+- a boss's shields stop each hit, so the line takes several turns, the line file records the shields left before each turn, and a search limited to one turn reports the depth limit;
 - both Pokemon on the field faint themselves, which sends in every ordered pair from the bench, and random lines through those faints replay from the save as the snapshots played them;
 - the runner finds the same line with one process and with three, and the helpers play some of its turns.
 

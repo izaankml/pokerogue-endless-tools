@@ -17,7 +17,7 @@ import { Executor } from "../executor.ts";
 import { prepareHarness } from "../harness.ts";
 import { runCheck, runSearch, type SearchOptions, type SearchResult } from "../search.ts";
 import { Simulator } from "../simulator.ts";
-import type { TurnPlan } from "../types.ts";
+import type { LineFile, TurnPlan } from "../types.ts";
 
 // Small double battles built in the test harness and saved as session exports, each with a line known in advance,
 // searched from the save as `pnpm battle-search` would. The right-hand enemy is the one to catch.
@@ -227,6 +227,23 @@ describe("Battle search scenarios", () => {
     const result = await search(game, "shields");
     expect(result).toMatchObject({ outcome: "found", caught: true, replayDiffers: false });
     expect(result.line!.length).toBeGreaterThan(1);
+
+    // The line file carries the battle and, before each turn, your two on the field and both enemies.
+    const lineFile = result.lineFile!;
+    expect(lineFile).toMatchObject({ waveIndex: 15, catchSlot: 1, enemies: [SpeciesId.MAGIKARP, SpeciesId.MAGIKARP] });
+    expect(lineFile.gameVersion).toBe(game.scene.game.config.gameVersion);
+    expect(lineFile.turns.map(({ fieldBefore: _, ...plan }) => plan)).toEqual(result.line);
+    for (const turn of lineFile.turns) {
+      expect(turn.fieldBefore.map(member => member.species)).toEqual([
+        SpeciesId.SNORLAX,
+        SpeciesId.CHANSEY,
+        SpeciesId.MAGIKARP,
+        SpeciesId.MAGIKARP,
+      ]);
+    }
+    const foeShields = lineFile.turns.map(turn => turn.fieldBefore[2].shields);
+    expect(foeShields[0]).toBe(3);
+    expect(foeShields.at(-1)).toBeLessThan(foeShields[0]);
   }, 180_000);
 
   it("reports a depth limit when the foe cannot faint in the turns allowed", async () => {
@@ -269,7 +286,7 @@ describe("Battle search scenarios", () => {
 
   it.skipIf(!RUNNER)("finds the same line with one process and with three", async () => {
     const runSearchProcess = (workers: number) =>
-      new Promise<TurnPlan[]>((resolve, reject) => {
+      new Promise<LineFile>((resolve, reject) => {
         const linePath = path.join(workDirectory, `shields-${workers}.line.json`);
         // A clean environment, since the runner starts vitest of its own.
         const environment = Object.fromEntries(
@@ -290,7 +307,7 @@ describe("Battle search scenarios", () => {
         child.on("error", reject);
         child.on("exit", code =>
           code === 0
-            ? resolve(JSON.parse(fs.readFileSync(linePath, "utf8")) as TurnPlan[])
+            ? resolve(JSON.parse(fs.readFileSync(linePath, "utf8")) as LineFile)
             : reject(
                 new Error(
                   `the search with ${workers} processes exited with code ${code}: `
@@ -301,7 +318,7 @@ describe("Battle search scenarios", () => {
       });
     const oneProcess = await runSearchProcess(1);
     const threeProcesses = await runSearchProcess(3);
-    expect(oneProcess.length).toBeGreaterThan(1);
+    expect(oneProcess.turns.length).toBeGreaterThan(1);
     expect(threeProcesses).toEqual(oneProcess);
     const turnsPlayed = /^ +turns played: (.*)$/m.exec(fs.readFileSync(logPath("shields-3-processes"), "utf8"));
     const helperTurns = [...(turnsPlayed?.[1] ?? "").matchAll(/process [12]: (\d+)/g)].map(match => Number(match[1]));

@@ -66,6 +66,10 @@ describe("Battle search", () => {
         writeLog(`=== replay (${pass}) seedShift=${SEED_SHIFT}`);
         const replay = await simulator.replayFromSave(line, { log: true });
         writeLog(`RESULT caught=${replay.caught} foeFainted=${replay.state.foe.fainted}`);
+        // Rewrites the line with the fields this save gives, which a line from an older search lacks.
+        if (pass === "first load" && SEED_SHIFT === 0) {
+          fs.writeFileSync(LINE_PATH, JSON.stringify(replay.lineFile));
+        }
       }
     } else if (CHECK_TRIALS > 0) {
       await runCheck(simulator, { trials: CHECK_TRIALS, turns: CHECK_TURNS, seedShift: SEED_SHIFT }, writeLog);
@@ -84,8 +88,8 @@ describe("Battle search", () => {
         },
         writeLog,
       );
-      if (result.line) {
-        fs.writeFileSync(LINE_PATH, JSON.stringify(result.line));
+      if (result.lineFile) {
+        fs.writeFileSync(LINE_PATH, JSON.stringify(result.lineFile));
       }
     }
   }, 7_200_000);

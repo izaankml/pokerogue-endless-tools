@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { defaultGameRoot, newestSessionExport, projectRoot } from "../session-export.ts";
+import { defaultGameRoot, projectRoot, readSession, resolveSessionExport } from "../session-export.ts";
 import { exitCodeOf, spawnVitest, withGameCopy } from "./game-copy.ts";
 
 /** How long the processes that play turns get to end on their own once the search has ended. */
@@ -15,8 +15,10 @@ const HELPER_GRACE = 30_000;
 const { values: commandLineOptions } = parseArgs({
   allowNegative: true,
   options: {
-    /** Session export to load; defaults to the newest `*sessionData*.prsv` at the project root. */
+    /** Session export to load, or a folder to take the newest from; defaults to the newest at the project root. */
     save: { type: "string" },
+    /** The wave the export must be from, which stops the run on an export made at another wave. */
+    wave: { type: "string" },
     /** PokeRogue checkout whose test harness runs the search. */
     game: { type: "string", default: defaultGameRoot },
     /** The enemy to catch, by species name or by 1 (left) or 2 (right); defaults to the only shiny enemy. */
@@ -56,8 +58,18 @@ const { values: commandLineOptions } = parseArgs({
   },
 });
 
-const savePath = path.resolve(commandLineOptions.save ?? newestSessionExport());
+const savePath = resolveSessionExport(commandLineOptions.save);
 const gameRoot = path.resolve(commandLineOptions.game);
+if (commandLineOptions.wave !== undefined) {
+  const { waveIndex } = readSession(savePath, gameRoot);
+  if (waveIndex !== Number(commandLineOptions.wave)) {
+    console.log(
+      `${savePath} is from wave ${waveIndex}, not wave ${commandLineOptions.wave}. `
+        + `Export the session again at wave ${commandLineOptions.wave}.`,
+    );
+    process.exit(1);
+  }
+}
 const logPath = path.resolve(commandLineOptions.log);
 const linePath = path.resolve(commandLineOptions.line);
 const replayPath = commandLineOptions.replay === undefined ? "" : path.resolve(commandLineOptions.replay);
